@@ -216,7 +216,7 @@ class _About extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(item.title, style: context.type.title1),
+        BookTitle(item),
         if (item.subtitle != null) Text(item.subtitle!, style: quiet),
         const SizedBox(height: Space.s2),
         if (item.authorDisplay != null)
@@ -224,7 +224,8 @@ class _About extends ConsumerWidget {
         const SizedBox(height: Space.s1),
         if (item.narratorDisplay != null)
           Text('Read by ${item.narratorDisplay}', style: quiet),
-        if (item.seriesDisplay != null) Text(item.seriesDisplay!, style: quiet),
+        if (item.seriesDisplay != null)
+          SeriesLinks(item, key: ValueKey('${item.id} series')),
         Text(
           [
             formatDuration(item.durationS),

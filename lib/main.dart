@@ -38,12 +38,18 @@ Future<void> main(List<String> args) async {
   final tokens = account == null
       ? null
       : await services.tokens.read(account.id);
+  final container = ProviderContainer(
+    overrides: [
+      servicesProvider.overrideWithValue(services),
+      initialStateProvider.overrideWithValue((state: state, tokens: tokens)),
+    ],
+  );
+  // A car can start the app without a screen, so do not wait for one.
+  container.read(sessionProvider);
+  services.android?.started();
   runApp(
-    ProviderScope(
-      overrides: [
-        servicesProvider.overrideWithValue(services),
-        initialStateProvider.overrideWithValue((state: state, tokens: tokens)),
-      ],
+    UncontrolledProviderScope(
+      container: container,
       child: AudiobooksApp(updateFailed: args.contains(updateFailedFlag)),
     ),
   );

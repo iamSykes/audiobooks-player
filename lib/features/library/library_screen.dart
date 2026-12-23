@@ -13,6 +13,7 @@ import '../connect/connect_screen.dart';
 import 'book_screen.dart';
 import 'cover.dart';
 import 'genre_picker.dart';
+import '../player/player_controls.dart';
 import 'library_queries.dart';
 
 class LibraryScreen extends ConsumerStatefulWidget {
@@ -277,11 +278,14 @@ class _BookAt extends ConsumerWidget {
 }
 
 class BookTile extends ConsumerWidget {
-  const BookTile(this.book, {this.caption, super.key});
+  const BookTile(this.book, {this.caption, this.playable = false, super.key});
   final Book book;
 
   /// Shown instead of the author.
   final String? caption;
+
+  /// Puts a play button on the cover.
+  final bool playable;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -296,7 +300,23 @@ class BookTile extends ConsumerWidget {
     );
   }
 
-  Widget _tile(BuildContext context) {
+  Widget _tile(BuildContext context) => !playable
+      ? _book(context)
+      : LayoutBuilder(
+          builder: (context, box) => Stack(
+            children: [
+              _book(context),
+              Positioned(
+                left: 2,
+                // The cover is square and at the top.
+                top: box.maxWidth - 46,
+                child: BookPlayButton(book.id, book.title, size: 34),
+              ),
+            ],
+          ),
+        );
+
+  Widget _book(BuildContext context) {
     final percent = (book.progress * 100).round();
     return Tooltip(
       message: book.title,

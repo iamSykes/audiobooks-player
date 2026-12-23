@@ -98,6 +98,9 @@ class BookPlayer extends ChangeNotifier {
   bool get waiting => _playing && (_opening || _buffering);
   bool _opening = false, _buffering = false;
 
+  /// The audio did not load, but it is being tried again.
+  bool get retrying => waiting && _attempt > 0;
+
   String? get error => _error;
   String? _error;
 
@@ -143,8 +146,14 @@ class BookPlayer extends ChangeNotifier {
 
   // ───────────────────────── Loading ─────────────────────────
 
+  /// Done once the last played book is back.
+  Future<void> get restored => _restoring ?? Future.value();
+  Future<void>? _restoring;
+
   /// Shows the last played book again after a restart, without playing it.
-  Future<void> restore() async {
+  Future<void> restore() => _restoring = _restore();
+
+  Future<void> _restore() async {
     try {
       final id = await _store.setting('last_book');
       if (id != null && _book == null && !_shutDown) await _show(id);
@@ -384,6 +393,7 @@ class BookPlayer extends ChangeNotifier {
     _tracks = null;
     if (!permanent && _playing && _attempt < _retries.length) {
       final wait = _retries[_attempt++];
+      notifyListeners();
       Timer(wait, () {
         if (turn == _turn && _playing && !_shutDown) unawaited(_openStream());
       });

@@ -17,7 +17,7 @@
         android:label="Audiobooks"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
-        android:name="${applicationName}"
+        android:name=".App"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
@@ -58,6 +58,15 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
             </intent-filter>
         </receiver>
+        <!-- Android Auto. It may read cover images, see CoverProvider.kt. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc"/>
+        <provider
+            android:name=".CoverProvider"
+            android:authorities="dev.audiobooks.audiobooks.covers"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider"/>
         <service
             android:name=".DownloadService"
             android:foregroundServiceType="dataSync"

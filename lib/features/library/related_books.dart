@@ -184,6 +184,82 @@ class AuthorLinks extends ConsumerWidget {
   }
 }
 
+/// The series of a book that have more books in them.
+List<Related> _seriesOf(WidgetRef ref, ItemRow item) => [
+  if (item.seriesDisplay != null)
+    for (final name
+        in ref.watch(namesProvider((item: item, by: Relation.series))).value ??
+            const <String>[])
+      if ((by: Relation.series, libraryId: item.libraryId, name: name)
+          case final related
+          when (ref.watch(relatedProvider(related)).value?.length ?? 0) > 1)
+        related,
+];
+
+/// The title on a book's page. It opens the series, if there is one.
+class BookTitle extends ConsumerWidget {
+  const BookTitle(this.item, {super.key});
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final title = Text(item.title, style: context.type.title1);
+    final series = _seriesOf(ref, item).firstOrNull;
+    if (series == null) return title;
+    return Tooltip(
+      message: 'All books in ${series.name}',
+      excludeFromSemantics: true,
+      child: Pressable(
+        label: '${item.title}, all books in ${series.name}',
+        onPressed: () => openRelated(context, series),
+        child: title,
+      ),
+    );
+  }
+}
+
+/// "Dune #2". Each series opens its books, unless this is the only one.
+class SeriesLinks extends ConsumerWidget {
+  const SeriesLinks(this.item, {super.key});
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final series = _seriesOf(ref, item);
+    if (series.isEmpty) {
+      return Text(
+        item.seriesDisplay ?? '',
+        style: context.type.callout.copyWith(
+          color: context.colors.textSecondary,
+        ),
+      );
+    }
+    return Wrap(
+      spacing: Space.s3,
+      children: [
+        for (final s in series)
+          Tooltip(
+            message: 'All books in ${s.name}',
+            excludeFromSemantics: true,
+            child: Pressable(
+              label: 'All books in ${s.name}',
+              onPressed: () => openRelated(context, s),
+              child: Text(
+                switch (sequenceIn(item.seriesDisplay, s.name)) {
+                  final n? when n.isNotEmpty => '${s.name} #$n',
+                  _ => s.name,
+                },
+                style: context.type.headline.copyWith(
+                  color: context.colors.accent,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// One series on a book's page. Nothing if this is its only book.
 class SeriesSection extends ConsumerWidget {
   const SeriesSection(this.item, this.name, {super.key});

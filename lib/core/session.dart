@@ -8,11 +8,13 @@ import 'package:path/path.dart' as p;
 import '../downloads/download_manager.dart';
 import '../downloads/download_notice.dart';
 import '../features/library/library_queries.dart';
+import '../features/profile/profile_pictures.dart';
 import '../sync/library_store.dart';
 import '../sync/library_sync.dart';
 import '../playback/android_media.dart';
 import '../playback/audio_engine.dart';
 import '../playback/book_player.dart';
+import '../playback/car_library.dart';
 import '../playback/media_controls.dart';
 import '../sync/live_updates.dart';
 import '../sync/progress_store.dart';
@@ -46,6 +48,10 @@ class Session {
       },
     );
     stats = StatsSync(client, db);
+    pictures = ProfilePictures(
+      progress.store,
+      Directory(p.join(downloadFolder.parent.path, 'profile')),
+    );
     downloads = DownloadManager(
       db: db,
       client: client,
@@ -70,7 +76,12 @@ class Session {
       );
     }
     if (_android case final android?) {
-      android.attach(player, (item) => covers.get(item.id, item.updatedAt));
+      android.attach(
+        player,
+        (item) => covers.get(item.id, item.updatedAt),
+        car: CarLibrary(queries, covers.get),
+        signInExpired: () => signInExpired.value,
+      );
       _notice = DownloadNotice(downloads);
     }
     live = LiveUpdates(
@@ -94,6 +105,7 @@ class Session {
   late final LiveUpdates live;
   late final ProgressSync progress;
   late final StatsSync stats;
+  late final ProfilePictures pictures;
   late final BookPlayer player;
   late final DownloadManager downloads;
   MediaControls? _media;
@@ -150,6 +162,7 @@ class Session {
   Future<void> dispose() async {
     _offlineSoon?.cancel();
     live.connected.removeListener(_connectionChanged);
+    pictures.dispose();
     _media?.dispose();
     _notice?.dispose();
     _android?.detach(player);

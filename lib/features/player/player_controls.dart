@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
+import 'mini_player.dart' show playerProvider;
 
 const _digits = [FontFeature.tabularFigures()];
 
@@ -49,6 +51,69 @@ class PlayButton extends StatelessWidget {
                 color: front,
               ),
       ),
+    );
+  }
+}
+
+/// Plays or pauses one book in a list, whatever else is loaded.
+class BookPlayButton extends ConsumerWidget {
+  const BookPlayButton(this.itemId, this.title, {this.size = 44, super.key});
+  final String itemId, title;
+
+  /// The visible circle. What can be pressed is never smaller than 44.
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final player = ref.watch(playerProvider);
+    if (player == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final here = player.book?.item.id == itemId;
+        final playing = here && player.playing;
+        final front = context.colors.onAccent;
+        return Tooltip(
+          message: playing ? 'Pause' : 'Play',
+          excludeFromSemantics: true,
+          child: Pressable(
+            label: '${playing ? 'Pause' : 'Play'} $title',
+            radius: Corner.pill,
+            color: Colors.transparent,
+            onPressed: () =>
+                unawaited(playing ? player.pause() : player.open(itemId)),
+            child: SizedBox.square(
+              dimension: math.max(44, size),
+              child: Center(
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: context.colors.accent,
+                  ),
+                  child: here && player.waiting
+                      ? Padding(
+                          padding: EdgeInsets.all(size * 0.28),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: front,
+                          ),
+                        )
+                      : Icon(
+                          playing
+                              ? Symbols.pause_rounded
+                              : Symbols.play_arrow_rounded,
+                          fill: 1,
+                          size: size * 0.6,
+                          color: front,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

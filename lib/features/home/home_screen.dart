@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/session.dart';
@@ -10,6 +7,7 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart';
+import '../player/player_controls.dart';
 import '../profile/profile_queries.dart';
 
 final _recentProvider = StreamProvider<List<Book>>(
@@ -77,8 +75,11 @@ class HomeScreen extends ConsumerWidget {
                 compact: compact,
                 count: added.length,
                 maxRows: compact ? 3 : 2,
-                itemBuilder: (_, i) =>
-                    BookTile(added[i], key: ValueKey(added[i].id)),
+                itemBuilder: (_, i) => BookTile(
+                  added[i],
+                  key: ValueKey(added[i].id),
+                  playable: true,
+                ),
               ),
             ),
           ] else if (current.isEmpty && started.hasValue && recent.hasValue)
@@ -136,7 +137,7 @@ class HomeScreen extends ConsumerWidget {
   );
 }
 
-/// One press goes on listening.
+/// Opens the book. The button goes on listening right away.
 class _ContinueCard extends StatelessWidget {
   const _ContinueCard(this.session, this.book);
   final Session session;
@@ -164,11 +165,11 @@ class _ContinueCard extends StatelessWidget {
               child: Pressable(
                 radius: Corner.card,
                 label: [
-                  'Resume ${book.title}',
+                  book.title,
                   if (book.author != null) 'by ${book.author}',
                   '$percent percent',
                 ].join(', '),
-                onPressed: () => unawaited(session.player.open(book.id)),
+                onPressed: () => openBook(context, book.id),
                 child: Padding(
                   padding: const EdgeInsets.all(Space.s3),
                   child: Row(
@@ -217,10 +218,9 @@ class _ContinueCard extends StatelessWidget {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Book details',
-              onPressed: () => openBook(context, book.id),
-              icon: const Icon(Symbols.info_rounded, size: 20),
+            Padding(
+              padding: const EdgeInsets.only(right: Space.s3),
+              child: BookPlayButton(book.id, book.title),
             ),
           ],
         ),

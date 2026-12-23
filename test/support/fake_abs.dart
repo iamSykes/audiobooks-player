@@ -171,7 +171,10 @@ class FakeAbs {
     return fake;
   }
 
+  bool _stopping = false;
+
   Future<void> stop() async {
+    _stopping = true;
     for (final s in _sockets.toList()) {
       await s.close();
     }
@@ -485,7 +488,13 @@ class FakeAbs {
     final path = r.uri.path.substring(basePath.length);
     requests.add('${r.method} $path');
     if (path.startsWith('/socket.io')) return _socket(r);
-    final text = await utf8.decodeStream(r);
+    final String text;
+    try {
+      text = await utf8.decodeStream(r);
+    } on HttpException {
+      if (_stopping) return; // Cut off by [stop].
+      rethrow;
+    }
     final body = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Json;
 
     switch ((r.method, path)) {

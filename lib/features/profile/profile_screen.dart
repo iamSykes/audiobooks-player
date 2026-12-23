@@ -16,6 +16,7 @@ import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart' show OfflineLabel, openBook;
 import 'note_sheet.dart';
+import 'profile_header.dart';
 import 'profile_queries.dart';
 
 final _statsProvider = StreamProvider<ListeningStats>((ref) {
@@ -117,6 +118,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ],
                   ),
                   const SizedBox(height: Space.s4),
+                  ProfileHeader(session),
+                  const SizedBox(height: Space.s5),
                   _Figures(stats),
                   const SizedBox(height: Space.s5),
                   _Week(stats?.week ?? const []),

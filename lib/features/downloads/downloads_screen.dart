@@ -9,6 +9,8 @@ import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../downloads/download_manager.dart';
+import '../library/library_screen.dart' show openBook;
+import '../player/player_controls.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart' show OfflineLabel;
@@ -108,7 +110,7 @@ class _Tile extends StatelessWidget {
         children: [
           Expanded(
             child: Pressable(
-              onPressed: () => unawaited(_play(context)),
+              onPressed: () => openBook(context, row.itemId),
               radius: Corner.card,
               child: Padding(
                 padding: const EdgeInsets.all(Space.s2),
@@ -166,6 +168,8 @@ class _Tile extends StatelessWidget {
               ),
             ),
           ),
+          // Also streams a book that is still on its way.
+          BookPlayButton(row.itemId, item.title, size: 36),
           DownloadButton(row.itemId),
           if (row.status != 'complete')
             IconButton(
@@ -178,7 +182,5 @@ class _Tile extends StatelessWidget {
     );
   }
 
-  /// Also streams a book that is still on its way.
-  Future<void> _play(BuildContext context) => session.player.open(row.itemId);
   DownloadRow get row => entry.row;
 }

@@ -12,33 +12,17 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
+import '../library/library_screen.dart' show openBook;
 import 'cover_palette.dart';
 import 'mini_player.dart';
 import 'player_controls.dart';
+import 'player_route.dart';
 
 Future<void> openNowPlaying(BuildContext context) {
   final still = MediaQuery.disableAnimationsOf(context);
-  return Navigator.of(context).push(
-    PageRouteBuilder<void>(
-      fullscreenDialog: true,
-      transitionDuration: Duration(milliseconds: still ? 120 : 450),
-      reverseTransitionDuration: Duration(milliseconds: still ? 120 : 300),
-      pageBuilder: (_, _, _) => const NowPlayingScreen(),
-      transitionsBuilder: (_, animation, _, child) => still
-          ? FadeTransition(opacity: animation, child: child)
-          : SlideTransition(
-              position: Tween(begin: const Offset(0, 1), end: Offset.zero)
-                  .animate(
-                    CurvedAnimation(
-                      parent: animation,
-                      curve: Curves.easeOutCubic,
-                      reverseCurve: Curves.easeInCubic,
-                    ),
-                  ),
-              child: child,
-            ),
-    ),
-  );
+  return Navigator.of(
+    context,
+  ).push(PlayerRoute(still: still, builder: (_) => const NowPlayingScreen()));
 }
 
 class NowPlayingScreen extends ConsumerWidget {
@@ -74,7 +58,9 @@ class NowPlayingScreen extends ConsumerWidget {
                         data: const IconThemeData(color: Colors.white),
                         child: DefaultTextStyle.merge(
                           style: const TextStyle(color: Colors.white),
-                          child: _content(context, player, book, close),
+                          child: SwipeToClose(
+                            child: _content(context, player, book, close),
+                          ),
                         ),
                       ),
                     ),
@@ -165,21 +151,23 @@ class NowPlayingScreen extends ConsumerWidget {
           header,
           Expanded(
             child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  Space.s6,
-                  0,
-                  Space.s6,
-                  Space.s6,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Column(
-                    children: [
-                      _BigCover(player, book, size: math.max(120, cover)),
-                      const SizedBox(height: Space.s8),
-                      _Controls(player, book),
-                    ],
+              child: PullToClose(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s6,
+                    0,
+                    Space.s6,
+                    Space.s6,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Column(
+                      children: [
+                        _BigCover(player, book, size: math.max(120, cover)),
+                        const SizedBox(height: Space.s8),
+                        _Controls(player, book),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -251,12 +239,24 @@ class _Controls extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          book.item.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: context.type.title1,
+        // The book's page has its series, author and description.
+        Tooltip(
+          message: 'About this book',
+          excludeFromSemantics: true,
+          child: Pressable(
+            label: '${book.item.title}, about this book',
+            onPressed: () {
+              final navigator = Navigator.of(context)..pop();
+              openBook(navigator.context, book.item.id);
+            },
+            child: Text(
+              book.item.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: context.type.title1,
+            ),
+          ),
         ),
         const SizedBox(height: Space.s1),
         ValueListenableBuilder(

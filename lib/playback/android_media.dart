@@ -4,14 +4,16 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:rxdart/rxdart.dart' show BehaviorSubject, ValueStream;
 
 import '../core/android.dart';
 import '../core/db/database.dart';
 import 'book_player.dart';
+import 'car_library.dart';
 
 /// Connects the player to Android: the notification, the lock screen, headset
-/// buttons, phone calls, and the service that keeps audio going without a
-/// screen.
+/// buttons, phone calls, Android Auto, and the service that keeps audio going
+/// without a screen.
 ///
 /// Android allows one of these per app, so it outlives a change of account and
 /// is handed the player of each session.
@@ -31,6 +33,7 @@ class AndroidMedia extends BaseAudioHandler {
         androidStopForegroundOnPause: false,
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,
+        androidBrowsableRootExtras: CarLibrary.rootExtras,
       ),
     );
     await media._listen();
@@ -49,7 +52,24 @@ class AndroidMedia extends BaseAudioHandler {
     name: 'ahead',
   );
 
+  /// What the speed button goes through. Each has an icon of its own.
+  static const _speeds = [1.0, 1.25, 1.5, 1.75, 2.0];
+
   BookPlayer? _player;
+  CarLibrary? _car;
+  bool Function()? _signInExpired;
+
+  /// The car's lists, which are told about changes for as long as the app
+  /// runs, whoever is signed in.
+  final _lists = <String, BehaviorSubject<Map<String, dynamic>>>{};
+  final _listChanges = <StreamSubscription<void>>[];
+
+  /// Completes when it is known whether someone is signed in.
+  final _begun = Completer<void>();
+
+  /// Shown in the car for a moment.
+  String? _message;
+  Timer? _messageEnds;
   Future<File?> Function(ItemRow item)? _cover;
   Object? _shown, _shownBook;
   double _position = 0;
@@ -61,12 +81,27 @@ class AndroidMedia extends BaseAudioHandler {
   /// Paused by something else, such as a call, that will end again.
   bool _interrupted = false;
 
-  void attach(BookPlayer player, Future<File?> Function(ItemRow item) cover) {
+  void started() {
+    if (!_begun.isCompleted) _begun.complete();
+  }
+
+  void attach(
+    BookPlayer player,
+    Future<File?> Function(ItemRow item) cover, {
+    CarLibrary? car,
+    bool Function()? signInExpired,
+  }) {
     _player = player
       ..addListener(_update)
       ..position.addListener(_moved);
     _cover = cover;
+    _car = car;
+    _signInExpired = signInExpired;
+    _message = null;
+    _lists.keys.forEach(_follow);
+    started();
     _update();
+    _listsChanged();
   }
 
   void detach(BookPlayer player) {
@@ -75,10 +110,18 @@ class AndroidMedia extends BaseAudioHandler {
       ..removeListener(_update)
       ..position.removeListener(_moved);
     _player = null;
+    _car = null;
+    _messageEnds?.cancel();
+    _message = null;
+    for (final s in _listChanges) {
+      unawaited(s.cancel());
+    }
+    _listChanges.clear();
     _cover = null;
     _coverOf = null;
     _interrupted = false;
     _clear();
+    _listsChanged();
   }
 
   // ───────────────────────── From Android ─────────────────────────
@@ -112,8 +155,17 @@ class AndroidMedia extends BaseAudioHandler {
     unawaited(_player?.play());
   }
 
+  /// Without a book to go on with, it is the one listened to last anywhere.
   @override
-  Future<void> play() async => _player?.play();
+  Future<void> play() async {
+    final player = await _ready();
+    if (player == null) return;
+    _message = null;
+    await player.restored;
+    if (player.book != null) return player.play();
+    final books = await _car?.books(CarLibrary.listening) ?? const [];
+    if (books.isNotEmpty) await player.open(books.first.id);
+  }
 
   @override
   Future<void> pause() async {
@@ -145,6 +197,7 @@ class AndroidMedia extends BaseAudioHandler {
   ]) async => switch (name) {
     'back' => rewind(),
     'ahead' => fastForward(),
+    'speed' => _nextSpeed(),
     _ => null,
   };
 
@@ -169,6 +222,126 @@ class AndroidMedia extends BaseAudioHandler {
     if (!(_player?.playing ?? false)) await stop();
   }
 
+  Future<void> _nextSpeed() async {
+    final player = _player;
+    if (player == null) return;
+    await player.setSpeed(
+      _speeds.firstWhere(
+        (s) => s > player.speed + 0.01,
+        orElse: () => _speeds.first,
+      ),
+    );
+  }
+
+  // ───────────────────────── Android Auto ─────────────────────────
+
+  /// The car may ask before the app has started completely.
+  Future<BookPlayer?> _ready() async {
+    if (_player == null) await _begun.future;
+    return _player;
+  }
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    final player = await _ready(), car = _car;
+    if (player == null || car == null) {
+      if (parentMediaId == AudioService.browsableRootId) {
+        _say('Open Audiobooks on your phone and sign in.', signIn: true);
+      }
+      return const [];
+    }
+    switch (parentMediaId) {
+      case AudioService.browsableRootId:
+        // So that Play has something to play.
+        await player.restored;
+        return CarLibrary.tabs;
+      case AudioService.recentRootId:
+        // Android offers this one after a restart.
+        await player.restored;
+        return [?mediaItem.value];
+      default:
+        return car.books(parentMediaId);
+    }
+  }
+
+  @override
+  ValueStream<Map<String, dynamic>> subscribeToChildren(String parentMediaId) =>
+      _lists.putIfAbsent(parentMediaId, () {
+        _follow(parentMediaId);
+        return BehaviorSubject();
+      });
+
+  void _follow(String list) {
+    final changes = _car?.changes(list);
+    if (changes == null) return;
+    _listChanges.add(changes.listen((_) => _lists[list]?.add(const {})));
+  }
+
+  void _listsChanged() {
+    for (final list in _lists.values) {
+      list.add(const {});
+    }
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async => (await _ready())?.open(mediaId);
+
+  @override
+  Future<List<MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await _ready();
+    return await _car?.search(query) ?? const [];
+  }
+
+  /// "Play Dune on Audiobooks". Without a name it means: go on.
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final player = await _ready();
+    if (player == null) return;
+    _message = null;
+    if (query.trim().isEmpty) return play();
+    final id = await _car?.bestMatch(
+      query,
+      offline: !(player.isOnline?.call() ?? true),
+    );
+    if (id == null) return _say('No book found for "$query".');
+    await player.open(id);
+  }
+
+  /// Shows [text] in the car.
+  void _say(String text, {bool signIn = false}) {
+    if (_player?.book != null) {
+      _message = text;
+      _messageEnds?.cancel();
+      _messageEnds = Timer(const Duration(seconds: 8), () {
+        _message = null;
+        _update();
+      });
+      _shown = null;
+      _update();
+      return;
+    }
+    playbackState.add(
+      PlaybackState(
+        processingState: AudioProcessingState.error,
+        // Android's own numbers: "sign-in expired" and "app error".
+        errorCode: signIn ? 3 : 1,
+        errorMessage: text,
+      ),
+    );
+  }
+
   // ───────────────────────── To Android ─────────────────────────
 
   /// Android counts along by itself, so it only has to hear about jumps.
@@ -189,6 +362,14 @@ class AndroidMedia extends BaseAudioHandler {
     if (player == null) return;
     if (book == null) return _clear();
     if (player.playing) _interrupted = false;
+    // Short and clear, because it may be read while driving.
+    final online = player.isOnline?.call() ?? true;
+    final failed = player.retrying || player.error != null;
+    final problem = failed && (_signInExpired?.call() ?? false)
+        ? 'Open Audiobooks on your phone and sign in again.'
+        : failed && !online
+        ? 'Connect to the internet or play a download.'
+        : player.error ?? _message;
     final chapter = book.chapters[player.chapter];
     final now = (
       book,
@@ -196,6 +377,7 @@ class AndroidMedia extends BaseAudioHandler {
       player.playing,
       player.waiting,
       player.speed,
+      problem,
       _coverUri,
     );
     if (now == _shown) return;
@@ -225,6 +407,7 @@ class AndroidMedia extends BaseAudioHandler {
           _back,
           player.playing ? MediaControl.pause : MediaControl.play,
           _ahead,
+          _speedButton(player.speed),
         ],
         androidCompactActionIndices: const [0, 1, 2],
         systemActions: const {MediaAction.seek, MediaAction.setSpeed},
@@ -234,6 +417,8 @@ class AndroidMedia extends BaseAudioHandler {
         playing: player.playing,
         updatePosition: _duration(_position - chapter.startS),
         speed: player.speed,
+        errorCode: problem == null ? null : 1,
+        errorMessage: problem,
       ),
     );
     if (player.playing) {
@@ -245,6 +430,14 @@ class AndroidMedia extends BaseAudioHandler {
     }
     if (_coverOf != book.item.id) unawaited(_loadCover(book.item));
   }
+
+  static MediaControl _speedButton(double speed) => MediaControl.custom(
+    androidIcon: _speeds.contains(speed)
+        ? 'drawable/ic_speed_${(speed * 100).round()}'
+        : 'drawable/ic_speed',
+    label: 'Speed $speed',
+    name: 'speed',
+  );
 
   static Duration _duration(double seconds) =>
       Duration(milliseconds: (seconds * 1000).round());

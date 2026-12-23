@@ -8,6 +8,7 @@ import 'package:audiobooks/core/account.dart';
 import 'package:audiobooks/core/api/abs_client.dart';
 import 'package:audiobooks/core/db/database.dart';
 import 'package:audiobooks/core/session.dart';
+import 'package:audiobooks/features/profile/profile_pictures.dart';
 import 'package:audiobooks/features/profile/profile_screen.dart';
 import 'package:audiobooks/features/settings/settings_screen.dart';
 import 'package:audiobooks/core/update/updater.dart';
@@ -450,13 +451,20 @@ void main() {
     await signIn(tester, stayHome: true);
     await settle(tester, until: find.text('Recently added'));
     await picture(tester, 'desktop-home');
+    // A press opens the book, and only its button plays it.
     await tester.tap(find.text('Circe').first);
-    await settle(tester);
-    expect(engine.playing, isTrue);
-    await tester.tap(find.byTooltip('Book details').first);
     await settle(tester, until: find.byTooltip('Back'));
+    expect(engine.playing, isFalse);
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
+    await tester.tap(find.bySemanticsLabel('Play Circe').first);
+    await settle(tester, until: find.bySemanticsLabel('Pause Circe'));
+    await settle(tester);
+    expect(engine.playing, isTrue);
+    expect(find.byTooltip('Back'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Pause Circe').first);
+    await settle(tester);
+    expect(engine.playing, isFalse);
 
     await tester.tap(find.bySemanticsLabel('Recommended').first);
     await settle(tester, until: find.textContaining('Because you like'));
@@ -531,6 +539,92 @@ void main() {
     await settle(tester);
   });
 
+  appTest('gets the profile picture and banner from an address', (
+    tester,
+  ) async {
+    late HttpServer web;
+    late Uint8List red, blue;
+    var photo = 'red';
+    Future<Uint8List> draw(Color color) async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawPaint(Paint()..color = color);
+      final image = await recorder.endRecording().toImage(64, 64);
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      return png!.buffer.asUint8List();
+    }
+
+    await tester.runAsync(() async {
+      red = await draw(const Color(0xFFB3382C));
+      blue = await draw(const Color(0xFF2C5DB3));
+      web = await HttpServer.bind('127.0.0.1', 0);
+      web.listen((r) async {
+        expect(r.headers.value('authorization'), isNull);
+        switch (r.uri.path) {
+          case '/me.png':
+            r.response.add(photo == 'red' ? red : blue);
+          case '/page':
+            r.response.write('<html>A picture of me</html>');
+          default:
+            r.response.statusCode = 404;
+        }
+        await r.response.close();
+      });
+    });
+    final site = 'http://127.0.0.1:${web.port}';
+    await open(tester, const Size(1280, 900));
+    await signIn(tester, stayHome: true);
+    await tester.tap(find.bySemanticsLabel('Profile').first);
+    await settle(tester, until: find.byTooltip('Edit profile'));
+    final pictures = container(tester).read(sessionProvider)!.pictures;
+
+    await tester.tap(find.byTooltip('Edit profile'));
+    await settle(tester, until: find.text('Banner address'));
+    final avatar = find.byKey(const Key('avatar-address'));
+    final banner = find.byKey(const Key('banner-address'));
+    await tester.enterText(avatar, '$site/page');
+    await tester.enterText(banner, '$site/none.png');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await settle(tester, until: find.textContaining('a web page, not a pic'));
+    expect(find.textContaining('(404)'), findsOneWidget);
+    expect(pictures.file(ProfilePicture.avatar), isNull);
+
+    await tester.enterText(avatar, '$site/me.png');
+    await tester.enterText(banner, '$site/me.png');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    for (var i = 0; i < 10 && banner.evaluate().isNotEmpty; i++) {
+      await settle(tester);
+    }
+    expect(banner, findsNothing);
+    final first = pictures.file(ProfilePicture.avatar)!;
+    expect(first.readAsBytesSync(), red);
+    await picture(tester, 'desktop-profile-pictures');
+
+    // Next time, the picture at the address is another one.
+    photo = 'blue';
+    await tester.runAsync(() async {
+      final again = ProfilePictures(
+        container(tester).read(sessionProvider)!.progress.store,
+        first.parent,
+      );
+      await again.load();
+      expect(again.file(ProfilePicture.avatar)!.path, first.path);
+      await again.refresh();
+      expect(again.file(ProfilePicture.avatar)!.readAsBytesSync(), blue);
+      // Offline, the last copy stays.
+      await web.close(force: true);
+      final offline = ProfilePictures(
+        container(tester).read(sessionProvider)!.progress.store,
+        first.parent,
+      );
+      await offline.refresh();
+      expect(offline.file(ProfilePicture.banner)!.readAsBytesSync(), blue);
+      expect(await offline.set(ProfilePicture.banner, ''), isNull);
+      expect(offline.file(ProfilePicture.banner), isNull);
+      again.dispose();
+      offline.dispose();
+    });
+  });
+
   appTest('goes from a book to its series and author', (tester) async {
     server
       ..addBook(
@@ -571,8 +665,19 @@ void main() {
     await picture(tester, 'desktop-author');
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
-    await tester.tap(find.text('All 3 books'));
-    await settle(tester, until: find.text('Series · 3 books'));
+    // By the title, by the name of the series, and by the button.
+    for (final (i, way) in [
+      find.text('Dune Messiah').first,
+      find.text('Dune #2'),
+      find.text('All 3 books'),
+    ].indexed) {
+      await tester.tap(way);
+      await settle(tester, until: find.text('Series · 3 books'));
+      if (i < 2) {
+        await tester.tap(find.byTooltip('Back'));
+        await settle(tester);
+      }
+    }
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
     // A book without a series shows none.
@@ -648,7 +753,13 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Downloads').first);
     await settle(tester, until: find.textContaining('1 book ·'));
 
+    // Here too, a press opens the book and the button plays it.
     await tester.tap(find.text('Dune').last);
+    await settle(tester, until: find.text('Mark as finished'));
+    expect(engine.playing, isFalse);
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    await tester.tap(find.bySemanticsLabel('Play Dune').last);
     await settle(tester);
     expect(engine.playing, isTrue);
     expect(engine.tracks.single.uri.isScheme('file'), isTrue);
@@ -746,10 +857,62 @@ void main() {
     await picture(tester, 'phone-chapters');
     await tester.tapAt(const Offset(200, 40));
     await settle(tester);
+
+    // A short pull springs back, a long one or a flick closes the player.
+    final shut = find.byTooltip('Close player');
+    double top() => tester.getTopLeft(shut).dy;
+    final rest = top();
+    Future<void> pull(Offset from, double by, {bool look = false}) async {
+      final finger = await tester.startGesture(from);
+      for (var i = 0; i < 20; i++) {
+        await finger.moveBy(Offset(0, by / 20));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      if (look) {
+        expect(top(), greaterThan(rest + by * 0.6));
+        await picture(tester, 'phone-player-pulled');
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      await finger.up();
+      await settle(tester);
+    }
+
+    const cover = Offset(200, 250);
+    await pull(cover, 100, look: true);
+    expect(top(), rest);
+    await pull(cover, 400);
+    expect(shut, findsNothing);
+    expect(engine.playing, isTrue);
+    await tester.tap(find.bySemanticsLabel('Open player, Dune'));
+    await settle(tester, until: shut);
+    await tester.flingFrom(cover, const Offset(0, 150), 1500);
+    await settle(tester);
+    expect(shut, findsNothing);
+    await tester.tap(find.bySemanticsLabel('Open player, Dune'));
+    await settle(tester, until: shut);
+    // The name of the book leads to its page.
+    await tester.tap(find.bySemanticsLabel('Dune, about this book'));
+    await settle(tester);
+    expect(shut, findsNothing);
+    expect(find.text('Mark as finished'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Open player, Dune').last);
+    await settle(tester, until: shut);
+
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await settle(tester);
     await picture(tester, 'phone-player-large-text');
+    // On a small screen it scrolls, and only a pull at the top closes it.
+    tester.view.physicalSize = const Size(400, 600);
+    await settle(tester);
+    await tester.dragFrom(cover, const Offset(0, -300));
+    await settle(tester);
+    expect(shut, findsOneWidget);
+    await tester.dragFrom(cover, const Offset(0, 300));
+    await settle(tester);
+    expect(shut, findsOneWidget);
+    await pull(cover, 400);
+    expect(shut, findsNothing);
   }, platform: TargetPlatform.android);
 
   appTest('asks to sign in again when the saved sign-in is lost', (
