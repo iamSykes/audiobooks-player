@@ -11,6 +11,8 @@ Matcher get fails => throwsA(isA<UpdateException>());
 
 void main() {
   late Directory temp, dist;
+  late HttpServer web;
+  late UpdateSource source;
   final content = utf8.encode('the new version');
 
   Future<void> publish({
@@ -36,8 +38,28 @@ void main() {
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('update_test');
     dist = await Directory(p.join(temp.path, 'dist')).create();
+    web = await HttpServer.bind('127.0.0.1', 0);
+    web.listen((r) async {
+      final [...folder, name] = r.uri.pathSegments;
+      final file = File(p.join(dist.path, name));
+      if (folder.join('/') == 'me/app/releases/latest/download') {
+        // GitHub sends downloads on to another address.
+        await r.response.redirect(Uri(path: '/files/$name'));
+      } else if (file.existsSync()) {
+        r.response.add(file.readAsBytesSync());
+      } else {
+        r.response.statusCode = 404;
+      }
+      await r.response.close();
+    });
+    source = UpdateSource(
+      'http://127.0.0.1:${web.port}/me/app/releases/latest/download',
+    );
   });
-  tearDown(() => temp.delete(recursive: true));
+  tearDown(() async {
+    await web.close(force: true);
+    await temp.delete(recursive: true);
+  });
 
   Future<UpdateInfo> info(UpdateSource s) async =>
       UpdateInfo.parse(await s.readList(), 'android')!;
@@ -61,7 +83,6 @@ void main() {
   });
 
   test('a changed or cut-off file is refused and removed', () async {
-    final source = FolderSource(dist.path);
     final target = File(p.join(temp.path, 'got', 'app'));
     for (final bad in [
       'the bad version',
@@ -80,39 +101,9 @@ void main() {
     expect(target.readAsBytesSync(), content);
   });
 
-  test('a phone can fetch the update, and nothing else', () async {
+  test('follows GitHub to the file, and says what is wrong', () async {
     await publish();
-    await File(p.join(dist.path, 'private.txt')).writeAsString('secret');
-    final share = await UpdateShare.start(dist.path, port: 0);
-    final source = HttpSource.tryParse('127.0.0.1:${share.boundPort}/')!;
-    final target = File(p.join(temp.path, 'got.apk'));
-    final found = await info(source);
-    expect(found.build, 2);
-    await fetchUpdate(source, found, target, (_) {});
-    expect(target.readAsBytesSync(), content);
-    await expectLater(source.open('private.txt'), fails);
-    await expectLater(source.open('..%5Cprivate.txt'), fails);
-    await share.stop();
-    await expectLater(source.readList(), fails);
-  });
-
-  test('says what is wrong with a web address or with the PC', () async {
-    final web = await HttpServer.bind('127.0.0.1', 0);
-    web.listen((r) async {
-      // Like GitHub, which sends downloads on to another address.
-      if (r.uri.path == '/me/app/releases/latest/download/$updateList') {
-        await r.response.redirect(Uri(path: '/files/list'));
-      } else if (r.uri.path == '/files/list') {
-        r.response.write('found');
-      } else {
-        r.response.statusCode = 404;
-      }
-      await r.response.close();
-    });
-    final at = 'http://127.0.0.1:${web.port}';
-    final source = HttpSource.tryParse('$at/me/app/releases/latest/download')!;
-    expect(source.isWeb, isFalse);
-    expect(await source.readList(), 'found');
+    expect((await info(source)).build, 2);
     Matcher says(String text) => throwsA(
       isA<UpdateException>().having(
         (e) => e.message,
@@ -120,11 +111,9 @@ void main() {
         contains(text),
       ),
     );
-    await expectLater(source.open('none.apk'), says('Your PC'));
+    await expectLater(source.open('none.apk'), says('There is no update'));
     await web.close(force: true);
-    await expectLater(source.readList(), says("Can't reach your PC"));
-    final secure = HttpSource.tryParse(at.replaceFirst('http', 'https'))!;
-    await expectLater(secure.readList(), says("Can't reach 127.0.0.1"));
+    await expectLater(source.readList(), says("Can't reach 127.0.0.1"));
   });
 
   group('replacing the Windows app', () {
@@ -144,7 +133,7 @@ void main() {
       await File(p.join(app.path, 'audiobooks.exe')).writeAsString('old');
       await File(p.join(app.path, 'gone.dll')).writeAsString('old');
       await File(p.join(app.path, WindowsInstall.marker))
-          .writeAsString(dist.path);
+          .writeAsString('installed');
     });
 
     Future<File> pack({String exe = 'audiobooks.exe'}) async {
@@ -161,7 +150,7 @@ void main() {
       return zip;
     }
 
-    test('swaps the versions, keeps the source and cleans up', () async {
+    test('swaps the versions, stays an installed copy and cleans up', () async {
       await install.begin(await pack(), launch: launch);
       expect(read('audiobooks.exe'), 'old');
       expect(started.single.$1, p.join('${app.path}.new', 'audiobooks.exe'));
@@ -171,7 +160,7 @@ void main() {
       expect(read('audiobooks.exe'), 'new');
       expect(read(p.join('data', 'app.so')), 'new data');
       expect(File(p.join(app.path, 'gone.dll')).existsSync(), isFalse);
-      expect(await install.defaultSource(), dist.path);
+      expect(read(WindowsInstall.marker), 'installed');
       expect(started.last.$1, p.join(app.path, 'audiobooks.exe'));
       expect(started.last.$2, isEmpty);
 

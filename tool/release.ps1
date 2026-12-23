@@ -1,4 +1,5 @@
-# Builds a new version into the dist folder, where the installed apps find it.
+# Builds a new version into the dist folder and puts it on GitHub, where the
+# installed apps find it.
 #   .\tool\release.ps1            Windows
 #   .\tool\release.ps1 -Android   Windows and Android (needs the Android SDK)
 param([switch]$Android)
@@ -20,11 +21,9 @@ $build = [int]$Matches[3] + 1
 $flags = @('--release', "--build-name=$name", "--build-number=$build", "--dart-define=APP_VERSION=$name", "--dart-define=APP_BUILD=$build")
 
 $gitHubFile = Join-Path $PSScriptRoot 'github.json'
-if (Test-Path $gitHubFile) {
-    # So that the Android app knows where updates are without being told.
-    $repo = ([IO.File]::ReadAllText($gitHubFile) | ConvertFrom-Json).repo
-    $flags += "--dart-define=UPDATE_SOURCE=https://github.com/$repo/releases/latest/download"
-}
+# Where the apps look for updates.
+$repo = ([IO.File]::ReadAllText($gitHubFile) | ConvertFrom-Json).repo
+$flags += "--dart-define=UPDATE_SOURCE=https://github.com/$repo/releases/latest/download"
 
 function Get-Entry($file) {
     [ordered]@{
@@ -75,4 +74,4 @@ Move-Item "$listFile.tmp" $listFile -Force
 $keep = @($list.Values | ForEach-Object { $_.file })
 Get-ChildItem $dist -File | Where-Object { $_.Name -match '^audiobooks-(windows|android)-.*\.(zip|apk)$' -and $keep -notcontains $_.Name } | Remove-Item
 "Version $name (build $build) is ready in $dist"
-if ($Android -and (Test-Path $gitHubFile)) { & (Join-Path $PSScriptRoot 'publish-github.ps1') }
+& (Join-Path $PSScriptRoot 'publish-github.ps1')

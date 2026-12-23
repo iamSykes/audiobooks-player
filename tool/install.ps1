@@ -16,7 +16,7 @@ if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $entry.sha256) { throw 'The f
 New-Item -ItemType Directory -Force $target | Out-Null
 & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $target
 if ($LASTEXITCODE -ne 0) { Remove-Item $target -Recurse -Force; throw 'The app could not be unpacked.' }
-[IO.File]::WriteAllText((Join-Path $target 'update-source.txt'), $dist, (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $target 'update-source.txt'), 'installed', (New-Object Text.UTF8Encoding $false))
 
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Audiobooks.lnk'))
 $shortcut.TargetPath = Join-Path $target 'audiobooks.exe'

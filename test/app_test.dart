@@ -11,6 +11,7 @@ import 'package:audiobooks/core/session.dart';
 import 'package:audiobooks/features/profile/profile_pictures.dart';
 import 'package:audiobooks/features/profile/profile_screen.dart';
 import 'package:audiobooks/features/settings/settings_screen.dart';
+import 'package:audiobooks/core/update/update_source.dart';
 import 'package:audiobooks/core/update/updater.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/rendering.dart';
@@ -290,42 +291,45 @@ void main() {
     expect(server.count('POST /logout'), 1);
   });
 
-  appTest('offers an update from the chosen folder', (tester) async {
+  appTest('offers an update from GitHub', (tester) async {
     File? installed;
+    var list = '';
+    final web = (await tester.runAsync(() => HttpServer.bind('127.0.0.1', 0)))!;
+    addTearDown(() => web.close(force: true));
+    web.listen((r) {
+      r.response.write(r.uri.path == '/latest.json' ? list : 'new');
+      unawaited(r.response.close());
+    });
     updates = UpdatePlatform(
       name: 'windows',
       build: 4,
       install: (f) async => installed = f,
-      defaultSource: () async => '${folder.path}/dist',
+      source: UpdateSource('http://127.0.0.1:${web.port}'),
     );
     addTearDown(() => updates = null);
-    Future<void> publish(int build) async {
-      final dist = await Directory('${folder.path}/dist').create();
-      await File('${dist.path}/a.zip').writeAsString('new');
-      await File('${dist.path}/latest.json').writeAsString(
-        jsonEncode({
-          'windows': {
-            'version': '0.2.0',
-            'build': build,
-            'file': 'a.zip',
-            'sha256': '${sha256.convert(utf8.encode('new'))}',
-            'size': 3,
-          },
-        }),
-      );
-    }
+    void publish(int build) => list = jsonEncode({
+      'windows': {
+        'version': '0.2.0',
+        'build': build,
+        'file': 'a.zip',
+        'sha256': '${sha256.convert(utf8.encode('new'))}',
+        'size': 3,
+      },
+    });
 
-    await tester.runAsync(() => publish(4));
+    publish(4);
     await open(tester, const Size(1280, 1100));
     await signIn(tester);
     await tester.tap(find.bySemanticsLabel('Settings').first);
     await settle(tester, until: find.text('You have the latest version.'));
-    await tester.runAsync(() => publish(5));
+    publish(5);
     await tester.tap(find.text('Check for updates'));
     await settle(
       tester,
       until: find.textContaining('0.2.0 (build 5) is ready'),
     );
+    expect(find.text('Updates come from GitHub.'), findsOneWidget);
+    expect(find.textContaining('source'), findsNothing);
     await picture(tester, 'desktop-update');
     await tester.tap(find.text('Update and restart'));
     for (var i = 0; i < 10 && installed == null; i++) {

@@ -32,11 +32,11 @@ powershell -ExecutionPolicy Bypass -File tool\install.ps1
 
 Close any copy started from the build folder before building.
 
-After that, `release.ps1` builds each new version into `dist`, and the
-installed app picks it up under Settings > App update. Sign-in and library are
-kept. With the Android SDK, adding `-Android` builds the phone app too. In the
-desktop app's settings, turn on "Share with my phone" and enter the address it
-shows in the phone app.
+After that, `release.ps1` builds each new version into `dist` and publishes it as a
+GitHub release, in the repository named in `tool/github.json`. Only the apps go
+there, not the code. The installed apps find it under Settings > App update.
+Sign-in and library are kept. With the Android SDK, adding `-Android` builds the
+phone app too. Publishing needs the GitHub CLI, signed in with `gh auth login`.
 
 Android only accepts updates signed with the same key as the installed app, so
 keep that key: `tool\android-key.ps1` makes it once, in

@@ -27,9 +27,8 @@ Future<void> _launch(String exe, List<String> args) => Process.start(
 class WindowsInstall {
   WindowsInstall(this.folder);
 
-  /// Written by tool/install.ps1: the folder that updates come from. Its
-  /// presence is what tells an installed copy from one in the build folder,
-  /// which must never be replaced.
+  /// Written by tool/install.ps1. Its presence is what tells an installed copy
+  /// from one in the build folder, which must never be replaced.
   static const marker = 'update-source.txt';
 
   final Directory folder;
@@ -44,10 +43,6 @@ class WindowsInstall {
 
   Directory get _staging => Directory('${folder.path}.new');
   Directory get _old => Directory('${folder.path}.old');
-
-  Future<String> defaultSource() async => (await File(
-    p.join(folder.path, marker),
-  ).readAsString()).replaceAll('\uFEFF', '').trim();
 
   /// Unpacks [zip] and starts it. The caller must then close the app.
   Future<void> begin(File zip, {Launch launch = _launch}) async {
