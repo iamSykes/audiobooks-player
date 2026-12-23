@@ -13,9 +13,10 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $env:Path += ';C:\Pr
 
 $pubspec = Join-Path $root 'pubspec.yaml'
 $text = [IO.File]::ReadAllText($pubspec)
-if ($text -notmatch '(?m)^version: (\d+\.\d+\.\d+)\+(\d+)') { throw 'No version line in pubspec.yaml' }
-$name = $Matches[1]
-$build = [int]$Matches[2] + 1
+if ($text -notmatch '(?m)^version: (\d+\.\d+)\.(\d+)\+(\d+)') { throw 'No version line in pubspec.yaml' }
+# Every release gets a new version as well: 0.1.0 becomes 0.1.1.
+$name = "$($Matches[1]).$([int]$Matches[2] + 1)"
+$build = [int]$Matches[3] + 1
 $flags = @('--release', "--build-name=$name", "--build-number=$build", "--dart-define=APP_VERSION=$name", "--dart-define=APP_BUILD=$build")
 
 function Get-Entry($file) {
