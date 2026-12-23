@@ -1,5 +1,6 @@
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,11 +33,61 @@ class AudiobooksApp extends ConsumerWidget {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: ThemeMode.values.byName(ref.watch(themeProvider)),
-      builder: (context, child) =>
-          updateFailed ? _UpdateFailed(child: child!) : child!,
+      builder: (context, child) => _SystemBars(
+        child: updateFailed ? _UpdateFailed(child: child!) : child!,
+      ),
       home: session == null
           ? const ConnectScreen()
           : Shell(key: ObjectKey(session)),
+    );
+  }
+}
+
+/// Keeps the clock and icons of the phone readable on the app's background.
+class _SystemBars extends StatefulWidget {
+  const _SystemBars({required this.child});
+  final Widget child;
+
+  @override
+  State<_SystemBars> createState() => _SystemBarsState();
+}
+
+class _SystemBarsState extends State<_SystemBars> {
+  late final _lifecycle = AppLifecycleListener(
+    // Audio keeps the app alive after it was swiped away. It then comes back
+    // in a new window that knows nothing of the colors, while Flutter only
+    // sends changes. Sending nothing first makes the next frame a change.
+    onResume: () {
+      SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle());
+      WidgetsBinding.instance.scheduleFrame();
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icons = Theme.of(context).brightness == Brightness.dark
+        ? Brightness.light
+        : Brightness.dark;
+    return AnnotatedRegion(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: icons,
+        systemNavigationBarColor: context.colors.canvas,
+        systemNavigationBarIconBrightness: icons,
+      ),
+      child: widget.child,
     );
   }
 }

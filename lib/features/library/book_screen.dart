@@ -287,6 +287,7 @@ class _Actions extends StatelessWidget {
       return Wrap(
         spacing: Space.s2,
         runSpacing: Space.s2,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           FilledButton.icon(
             onPressed: () => playing ? player.pause() : player.open(item.id),

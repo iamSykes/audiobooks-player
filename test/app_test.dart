@@ -699,6 +699,36 @@ void main() {
     server.offline = false;
   });
 
+  appTest('the status bar is readable again in a new window', (tester) async {
+    final sent = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setSystemUIOverlayStyle') {
+        sent.add((call.arguments as Map)['statusBarIconBrightness']);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await open(tester, const Size(400, 860));
+    await tester.pump();
+    expect(sent.last, 'Brightness.dark');
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    sent.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(sent.lastOrNull, 'Brightness.dark');
+  }, platform: TargetPlatform.android);
+
   appTest('player on a phone, with large text', (tester) async {
     server.audio['dune'] = [(File('one.mp3'), 75600)];
     await open(tester, const Size(400, 860));
