@@ -155,7 +155,7 @@ class LibraryQueries {
   /// Runs [query] now and again after changes to [tables], but never back to
   /// back: a sync changes the tables many times a second, and a slow query
   /// waits longer before it repeats.
-  Stream<T> _live<T>(
+  Stream<T> live<T>(
     Set<ResultSetImplementation<dynamic, dynamic>> tables,
     Future<T> Function() query,
   ) {
@@ -264,7 +264,7 @@ class LibraryQueries {
 
   Stream<int> bookCount(String libraryId, LibraryView view) {
     final (from, args) = _select(libraryId, view);
-    return _live(
+    return live(
       {db.item, db.progress},
       () async =>
           (await db
@@ -282,7 +282,7 @@ class LibraryQueries {
     final ranked =
         view.search.trim().length > 2 && searchExpression(view.search) != null;
     final order = '${ranked ? 'rank, ' : ''}${view.sort.sql}, ${view.sort.tie}';
-    return _live({db.item, db.progress, db.download}, () async {
+    return live({db.item, db.progress, db.download}, () async {
       final keys = await db
           .customSelect(
             'SELECT i.pk $from ORDER BY $order LIMIT ? OFFSET ?',
@@ -297,10 +297,7 @@ class LibraryQueries {
       final pks = [for (final k in keys) k.read<int>('pk')];
       final rows = await db
           .customSelect(
-            'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
-            'i.updated_at, i.duration_s, p.position_s, p.is_finished, '
-            'EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id '
-            "AND d.status = 'complete') AS downloaded "
+            '$_columns '
             'FROM item i LEFT JOIN progress p ON p.item_id = i.id '
             'WHERE i.pk IN (${pks.join(', ')})',
           )
@@ -309,6 +306,36 @@ class LibraryQueries {
       return [for (final pk in pks) ?byPk[pk]];
     });
   }
+
+  static const _columns =
+      'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
+      'i.updated_at, i.duration_s, p.position_s, p.is_finished, '
+      'EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id '
+      "AND d.status = 'complete') AS downloaded";
+
+  /// The newest books of all libraries. Asks for each library by itself, so
+  /// that the index gives the answer in a large one.
+  Stream<List<Book>> recentlyAdded(int limit) =>
+      live({db.library, db.item, db.progress, db.download}, () async {
+        final found = <(int, Book)>[];
+        for (final l in await db.select(db.library).get()) {
+          final rows = await db
+              .customSelect(
+                '$_columns, i.added_at FROM item i '
+                'LEFT JOIN progress p ON p.item_id = i.id '
+                'WHERE i.library_id = ? AND i.removed_at IS NULL '
+                'AND i.num_tracks > 0 '
+                'ORDER BY i.added_at DESC, i.pk DESC LIMIT ?',
+                variables: [Variable(l.id), Variable(limit)],
+              )
+              .get();
+          found.addAll([
+            for (final r in rows) (r.read<int>('added_at'), _book(r)),
+          ]);
+        }
+        found.sort((a, b) => b.$1.compareTo(a.$1));
+        return [for (final (_, book) in found.take(limit)) book];
+      });
 
   Book _book(QueryRow r) {
     final duration = r.read<double>('duration_s');

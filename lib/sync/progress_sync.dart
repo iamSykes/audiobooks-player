@@ -11,6 +11,7 @@ import '../core/api/api_exception.dart';
 import '../core/db/database.dart';
 import '../core/update/update_source.dart';
 import 'library_store.dart';
+import 'planned_store.dart';
 import 'progress_store.dart';
 
 /// Sends listening, positions and bookmarks to the server, and settles cases
@@ -29,6 +30,7 @@ class ProgressSync {
   /// Runs whenever the server has everything.
   final void Function()? onSent;
   final LibraryStore _library;
+  late final planned = PlannedStore(store.db);
 
   /// Changes made this close together are the same listening, seen twice.
   static const _sameMoment = 60 * 1000;
@@ -134,6 +136,10 @@ class ProgressSync {
       }
     }
     await _sendBookmarks();
+    for (final change in await planned.unsent()) {
+      if (_disposed) return false;
+      await _sendPlanned(change);
+    }
     // A hundred sessions at a time.
     if (sessions.length == 100) _again = true;
     return true;
@@ -311,6 +317,87 @@ class ProgressSync {
         await store.bookmarkRefused(o, reason);
       }
     }
+  }
+
+  /// Brings the playlist of one library in line with the shelf here, keeping
+  /// what other devices changed.
+  Future<void> _sendPlanned(PlannedChange change) async {
+    final library = change.libraryId;
+    try {
+      final sent = await planned.ids(library);
+      final gone = await planned.removed(sent);
+      final playlist = (await _client.playlists(library))
+          .where((p) => p['name'] == plannedName)
+          .firstOrNull;
+      final there = [
+        for (final i in (playlist?['items'] as List? ?? const []))
+          if (i is Json && i['libraryItemId'] is String)
+            i['libraryItemId'] as String,
+      ];
+      var result = mergePlanned(
+        base: change.base,
+        here: [
+          for (final id in sent)
+            if (!gone.contains(id)) id,
+        ],
+        there: there,
+      );
+      var id = playlist?['id'] as String?;
+      final refused = <String>{};
+      Future<void> add(List<String> books) async {
+        try {
+          if (id == null) {
+            id = await _client.createPlaylist(library, plannedName, books);
+          } else {
+            await _client.addToPlaylist(id!, books);
+          }
+        } on ApiException catch (e) {
+          if (!e.isRejected) rethrow;
+          // It no longer has one of them. Find out which.
+          if (books.length == 1) {
+            refused.add(books.single);
+            return;
+          }
+          for (final book in books) {
+            await add([book]);
+          }
+        }
+      }
+
+      final missing = [
+        for (final book in result)
+          if (!there.contains(book)) book,
+      ];
+      if (missing.isNotEmpty) await add(missing);
+      final extra = [
+        for (final book in there)
+          if (!result.contains(book)) book,
+      ];
+      if (extra.isNotEmpty) await _client.removeFromPlaylist(id!, extra);
+      result = [
+        for (final book in result)
+          if (!refused.contains(book)) book,
+      ];
+      final order = [
+        ...there.where((book) => !extra.contains(book)),
+        ...missing.where((book) => !refused.contains(book)),
+      ];
+      if (!listEquals(order, result)) await _client.orderPlaylist(id!, result);
+      if (!_disposed) await planned.accepted(change, sent, result, now);
+    } on ApiException catch (e) {
+      if (e.error != ApiError.forbidden) rethrow;
+      await store.bookmarkRefused(change.row, 'forbidden');
+    }
+  }
+
+  /// Changes the planned shelf and sends it.
+  Future<T> editPlanned<T>(
+    Future<T> Function(PlannedStore store, int now) edit,
+  ) async {
+    await load();
+    final result = await edit(planned, now);
+    unawaited(push());
+    return result;
   }
 
   static String? _refusal(ApiException e) => switch (e.error) {

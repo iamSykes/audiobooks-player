@@ -15,6 +15,7 @@ import '../downloads/download_button.dart';
 import '../player/mini_player.dart';
 import 'cover.dart';
 import 'library_queries.dart';
+import '../profile/profile_queries.dart';
 
 final _itemProvider = StreamProvider.autoDispose.family<ItemRow?, String>(
   (ref, id) => ref.watch(queriesProvider)?.item(id) ?? const Stream.empty(),
@@ -296,11 +297,36 @@ class _Actions extends StatelessWidget {
             onPressed: () => player.setFinished(item.id, finished: !finished),
             child: Text(finished ? 'Mark as not finished' : 'Mark as finished'),
           ),
+          if (!finished) _PlanButton(item),
           DownloadButton(item.id, label: true),
         ],
       );
     },
   );
+}
+
+class _PlanButton extends ConsumerWidget {
+  const _PlanButton(this.item);
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    final planned = ref.watch(isPlannedProvider(item.id)).value;
+    if (session == null || planned == null) return const SizedBox.shrink();
+    return TextButton.icon(
+      onPressed: () => session.progress.editPlanned<void>(
+        (s, now) => planned
+            ? s.remove(item.libraryId, item.id, now)
+            : s.add(item.libraryId, item.id, now),
+      ),
+      icon: Icon(
+        planned ? Symbols.bookmark_added_rounded : Symbols.bookmark_add_rounded,
+        size: 20,
+      ),
+      label: Text(planned ? 'Planned' : 'Add to Planned'),
+    );
+  }
 }
 
 class _Chapter extends StatelessWidget {

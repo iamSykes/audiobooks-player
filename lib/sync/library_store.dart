@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../core/api/abs_client.dart';
 import '../core/db/database.dart';
+import 'planned_store.dart';
 
 /// How a bookmark change is named in the outbox. A later one replaces it.
 String bookmarkKey(String itemId, int time) => 'bookmark:$itemId:$time';
@@ -430,6 +431,12 @@ class LibraryStore {
         _maps(p['items']).map((i) => i['libraryItemId']),
       );
     }
+    final planned = playlists
+        .where((p) => _text(p['name']) == plannedName)
+        .firstOrNull;
+    await PlannedStore(db).adopt(libraryId, [
+      for (final i in _maps(planned?['items'])) ?_text(i['libraryItemId']),
+    ], DateTime.now().millisecondsSinceEpoch);
   });
 
   /// Stores all progress and bookmarks from the server's user object.

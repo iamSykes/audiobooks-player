@@ -22,6 +22,9 @@ class ApiException implements Exception {
   final ApiError error;
   final String? detail;
 
+  /// The server understood, but does not accept what was asked.
+  bool get isRejected => detail == 'HTTP 400';
+
   /// Text that can be shown to a person.
   String get message => switch (error) {
     ApiError.unreachable =>

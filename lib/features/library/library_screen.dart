@@ -62,7 +62,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             AsyncValue(:final value?) when value > 0 => [
               SliverPadding(
                 padding: side.copyWith(bottom: Space.s8),
-                sliver: _grid(context, value, compact),
+                sliver: BookGrid(
+                  compact: compact,
+                  count: value,
+                  itemBuilder: (_, i) => _BookAt(i),
+                ),
               ),
             ],
             AsyncValue(hasError: true) => [
@@ -89,7 +93,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SyncBanner(session),
+        SyncBanner(session),
         Row(
           children: [
             Expanded(
@@ -124,41 +128,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         const SizedBox(height: Space.s3),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          child: TextField(
-            key: const Key('search'),
+          child: SearchField(
+            fieldKey: const Key('search'),
             controller: _search,
+            hint: 'Search titles, authors, narrators, series',
             onChanged: (text) {
               // Search once typing pauses, not for every letter.
               _typing?.cancel();
+              if (text.isEmpty) return _change((v) => v.copyWith(search: ''));
               _typing = Timer(
                 const Duration(milliseconds: 200),
                 () => _change((v) => v.copyWith(search: text)),
               );
             },
-            textInputAction: TextInputAction.search,
-            style: context.type.callout,
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: context.colors.fill,
-              hintText: 'Search titles, authors, narrators, series',
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
-              suffixIcon: view.search.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Symbols.close_rounded, size: 18),
-                      onPressed: () {
-                        _typing?.cancel();
-                        _search.clear();
-                        _change((v) => v.copyWith(search: ''));
-                      },
-                    ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(Corner.control),
-                borderSide: BorderSide.none,
-              ),
-            ),
           ),
         ),
       ],
@@ -197,7 +179,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               },
             ),
           ),
-          _Menu<BookSort>(
+          ChoiceMenu<BookSort>(
             tooltip: 'Sort',
             label: view.sort.label,
             active: false,
@@ -209,8 +191,31 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
   }
+}
 
-  Widget _grid(BuildContext context, int count, bool compact) {
+void openBook(BuildContext context, String itemId) => unawaited(
+  Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => BookScreen(itemId: itemId))),
+);
+
+/// Covers in as many columns as fit.
+class BookGrid extends StatelessWidget {
+  const BookGrid({
+    required this.compact,
+    required this.count,
+    required this.itemBuilder,
+    this.maxRows,
+    super.key,
+  });
+
+  final bool compact;
+  final int count;
+  final int? maxRows;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context);
     final t = context.type;
     double line(TextStyle s) => scale.scale(s.fontSize!) * s.height!;
@@ -232,8 +237,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             crossAxisSpacing: gap,
             mainAxisExtent: width + caption,
           ),
-          itemCount: count,
-          itemBuilder: (context, i) => _BookAt(i),
+          itemCount: maxRows == null
+              ? count
+              : math.min(count, columns * maxRows!),
+          itemBuilder: itemBuilder,
         );
       },
     );
@@ -304,9 +311,7 @@ class BookTile extends ConsumerWidget {
             '$percent percent',
           if (book.downloaded) 'downloaded',
         ].join(', '),
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => BookScreen(itemId: book.id)),
-        ),
+        onPressed: () => openBook(context, book.id),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -374,51 +379,6 @@ class BookTile extends ConsumerWidget {
       ),
     );
   }
-}
-
-class _Menu<T> extends StatelessWidget {
-  const _Menu({
-    required this.tooltip,
-    required this.label,
-    required this.active,
-    required this.value,
-    required this.options,
-    required this.onSelected,
-  });
-
-  final String tooltip, label;
-  final bool active;
-  final T value;
-  final Map<T, String> options;
-  final ValueChanged<T> onSelected;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: Space.s2),
-    child: MenuAnchor(
-      menuChildren: [
-        for (final MapEntry(:key, value: text) in options.entries)
-          MenuItemButton(
-            onPressed: () => onSelected(key),
-            leadingIcon: Icon(
-              Symbols.check_rounded,
-              size: 18,
-              color: key == value ? context.colors.accent : Colors.transparent,
-            ),
-            child: Text(text),
-          ),
-      ],
-      builder: (context, menu, _) => Semantics(
-        hint: tooltip,
-        child: AppChip(
-          label: label,
-          opensMenu: true,
-          selected: active,
-          onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        ),
-      ),
-    ),
-  );
 }
 
 class _Empty extends ConsumerWidget {
@@ -490,8 +450,8 @@ class OfflineLabel extends StatelessWidget {
 }
 
 /// Quiet status above the library: syncing, offline or signed out.
-class _SyncBanner extends StatelessWidget {
-  const _SyncBanner(this.session);
+class SyncBanner extends StatelessWidget {
+  const SyncBanner(this.session, {super.key});
   final Session session;
 
   @override

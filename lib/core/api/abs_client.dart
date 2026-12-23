@@ -193,6 +193,54 @@ class AbsClient {
   Future<List<Json>> _results(String path) async =>
       _list(_map(await _send('GET', path))['results']);
 
+  static List<Json> _entries(List<String> ids) => [
+    for (final id in ids) {'libraryItemId': id},
+  ];
+
+  /// Makes a playlist and returns its id.
+  Future<String> createPlaylist(
+    String libraryId,
+    String name,
+    List<String> itemIds,
+  ) async =>
+      _map(
+            await _send(
+              'POST',
+              '/api/playlists',
+              data: {
+                'libraryId': libraryId,
+                'name': name,
+                'items': _entries(itemIds),
+              },
+            ),
+          )['id']
+          as String;
+
+  /// Puts books at the end. The server refuses all if it lacks one of them.
+  Future<void> addToPlaylist(String id, List<String> itemIds) => _send(
+    'POST',
+    '/api/playlists/${_id(id)}/batch/add',
+    data: {'items': _entries(itemIds)},
+  );
+
+  /// The server deletes a playlist once it is empty.
+  Future<void> removeFromPlaylist(String id, List<String> itemIds) => _send(
+    'POST',
+    '/api/playlists/${_id(id)}/batch/remove',
+    data: {'items': _entries(itemIds)},
+  );
+
+  /// [itemIds] must be exactly the books that are in it.
+  Future<void> orderPlaylist(String id, List<String> itemIds) => _send(
+    'PATCH',
+    '/api/playlists/${_id(id)}',
+    data: {'items': _entries(itemIds)},
+  );
+
+  /// Time listened in total and per day.
+  Future<Json> listeningStats() async =>
+      _map(await _send('GET', '/api/me/listening-stats'));
+
   /// The server's progress for one book, or null if there is none.
   Future<Json?> progress(String itemId) async {
     try {

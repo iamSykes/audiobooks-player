@@ -9,9 +9,11 @@ import 'design/theme.dart';
 import 'design/widgets.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/downloads/downloads_screen.dart';
+import 'features/home/home_screen.dart';
 import 'features/library/library_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player_keys.dart';
+import 'features/profile/profile_screen.dart';
 import 'features/settings/settings_screen.dart';
 
 class AudiobooksApp extends ConsumerWidget {
@@ -38,8 +40,7 @@ class AudiobooksApp extends ConsumerWidget {
   }
 }
 
-/// Bottom tabs on narrow windows, a sidebar on wide ones. Home and
-/// Profile join these as they are built.
+/// Bottom tabs on narrow windows, a sidebar on wide ones.
 class Shell extends ConsumerStatefulWidget {
   const Shell({super.key});
 
@@ -48,9 +49,13 @@ class Shell extends ConsumerStatefulWidget {
 }
 
 class _ShellState extends ConsumerState<Shell> {
+  static const _library = 1, _profile = 3, _settings = 4;
   static const _places = [
+    (Symbols.home_rounded, 'Home'),
     (Symbols.library_books_rounded, 'Library'),
     (Symbols.download_rounded, 'Downloads'),
+    (Symbols.person_rounded, 'Profile'),
+    // On narrow windows this opens from the profile.
     (Symbols.settings_rounded, 'Settings'),
   ];
   int _index = 0;
@@ -78,14 +83,21 @@ class _ShellState extends ConsumerState<Shell> {
     super.dispose();
   }
 
+  void _go(int index) => setState(() => _index = index);
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final page = IndexedStack(
       index: _index,
       children: [
+        const HomeScreen(),
         const LibraryScreen(),
-        DownloadsScreen(onBrowse: () => setState(() => _index = 0)),
+        DownloadsScreen(onBrowse: () => _go(_library)),
+        ProfileScreen(
+          onBrowse: () => _go(_library),
+          onSettings: () => _go(_settings),
+        ),
         const SettingsScreen(),
       ],
     );
@@ -103,10 +115,10 @@ class _ShellState extends ConsumerState<Shell> {
         bottomNavigationBar: NavigationBar(
           backgroundColor: context.colors.canvas,
           indicatorColor: context.colors.accentSoft,
-          selectedIndex: _index,
-          onDestinationSelected: (i) => setState(() => _index = i),
+          selectedIndex: _index == _settings ? _profile : _index,
+          onDestinationSelected: _go,
           destinations: [
-            for (final (icon, label) in _places)
+            for (final (icon, label) in _places.take(_settings))
               NavigationDestination(icon: Icon(icon), label: label),
           ],
         ),
@@ -138,14 +150,16 @@ class _ShellState extends ConsumerState<Shell> {
                   selected: false,
                   onPressed: () => setState(() => _collapsed = !collapsed),
                 ),
-                for (final (i, (icon, label)) in _places.indexed)
+                for (final (i, (icon, label)) in _places.indexed) ...[
+                  if (i == _settings) const Spacer(),
                   _SideItem(
                     icon: icon,
                     label: label,
                     showLabel: !collapsed,
                     selected: _index == i,
-                    onPressed: () => setState(() => _index = i),
+                    onPressed: () => _go(i),
                   ),
+                ],
               ],
             ),
           ),

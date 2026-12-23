@@ -15,6 +15,7 @@ import '../playback/media_controls.dart';
 import '../sync/live_updates.dart';
 import '../sync/progress_store.dart';
 import '../sync/progress_sync.dart';
+import '../sync/stats_sync.dart';
 import 'account.dart';
 import 'api/abs_client.dart';
 import 'api/server_probe.dart';
@@ -36,8 +37,12 @@ class Session {
     progress = ProgressSync(
       client,
       ProgressStore(db),
-      onSent: () => unawaited(_deleteFinished()),
+      onSent: () {
+        unawaited(_deleteFinished());
+        unawaited(stats.refresh());
+      },
     );
+    stats = StatsSync(client, db);
     downloads = DownloadManager(
       db: db,
       client: client,
@@ -81,6 +86,7 @@ class Session {
   final LibrarySync sync;
   late final LiveUpdates live;
   late final ProgressSync progress;
+  late final StatsSync stats;
   late final BookPlayer player;
   late final DownloadManager downloads;
   MediaControls? _media;
@@ -140,10 +146,12 @@ class Session {
     await downloads.dispose();
     await player.shutDown();
     final stopped = progress.dispose();
+    final counted = stats.dispose();
     sync.dispose();
     await covers.close();
     client.close();
     await stopped;
+    await counted;
     await queries.close();
     await db.close();
   }

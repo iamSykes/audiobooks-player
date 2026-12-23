@@ -40,6 +40,90 @@ class FakeAbs {
   final _streams = <String, String>{};
   final sessions = <String, Json>{};
 
+  /// Earlier listening, in seconds per day.
+  final days = <String, num>{};
+
+  /// Runs before a playlist is changed.
+  void Function()? onPlaylist;
+
+  static const _planned = 'Planned to Listen';
+  List<String> get planned => [
+    for (final p in playlists.where((p) => p['name'] == _planned))
+      ..._bookIds(p['items']),
+  ];
+
+  /// As if another device had changed the shelf.
+  void setPlanned(List<String> ids) {
+    playlists.removeWhere((p) => p['name'] == _planned);
+    playlists.add({
+      'id': 'planned-${requests.length}',
+      'name': _planned,
+      'libraryId': 'lib1',
+      'items': _playlistItems(ids),
+    });
+  }
+
+  static List<String> _bookIds(Object? items) => [
+    for (final i in (items as List? ?? const []).cast<Json>())
+      i['libraryItemId'] as String,
+  ];
+  static List<Json> _playlistItems(List<String> ids) => [
+    for (final id in ids) {'libraryItemId': id},
+  ];
+
+  /// As in the server's PlaylistController.
+  (int, Object?) _playlist(
+    String method,
+    String? id,
+    String? action,
+    Json body,
+  ) {
+    onPlaylist?.call();
+    final ids = _bookIds(body['items']);
+    if (action != 'batch/remove' && !ids.every(items.containsKey)) {
+      return (400, null);
+    }
+    if (id == null) {
+      if ('${body['name'] ?? ''}'.isEmpty) return (400, null);
+      playlists.add({
+        'id': 'playlist-${requests.length}',
+        'name': body['name'],
+        'libraryId': body['libraryId'],
+        'items': _playlistItems(ids),
+      });
+      emit('playlist_added', playlists.last);
+      return (200, playlists.last);
+    }
+    final playlist = playlists.where((p) => p['id'] == id).firstOrNull;
+    if (playlist == null) return (404, null);
+    final old = _bookIds(playlist['items']);
+    if (action != null && ids.isEmpty) return (400, null);
+    if (action == null && ids.length != old.length) return (400, null);
+    final next = switch (action) {
+      'batch/add' => {...old, ...ids}.toList(),
+      'batch/remove' => [...old]..removeWhere(ids.contains),
+      _ => [...old]..sort((a, b) => ids.indexOf(a).compareTo(ids.indexOf(b))),
+    };
+    playlist['items'] = _playlistItems(next);
+    if (next.isEmpty) playlists.remove(playlist);
+    emit(next.isEmpty ? 'playlist_removed' : 'playlist_updated', playlist);
+    return (200, playlist);
+  }
+
+  Json get _stats {
+    final all = {...days};
+    for (final s in sessions.values) {
+      final d = DateTime.fromMillisecondsSinceEpoch(s['updatedAt'] as int);
+      final key = '$d'.substring(0, 10);
+      all[key] = (all[key] ?? 0) + (s['timeListening'] as num);
+    }
+    return {
+      'totalTime': all.values.fold<num>(0, (a, b) => a + b),
+      'days': all,
+      'items': <String, Object>{},
+    };
+  }
+
   /// What the server lets this account do, and the first byte of every request
   /// for a file.
   bool mayDownload = true;
@@ -468,6 +552,7 @@ class FakeAbs {
       return send(status, answer);
     }
     if (path == '/api/me') return send(200, user);
+    if (path == '/api/me/listening-stats') return send(200, _stats);
     if (path == '/api/libraries') return send(200, {'libraries': libraries});
     if (path == '/api/items/batch/get') {
       final ids = (body['libraryItemIds'] as List).cast<String>();
@@ -521,6 +606,12 @@ class FakeAbs {
       final session = 'stream-${requests.length}';
       _streams[session] = id;
       return (200, {'id': session, 'audioTracks': tracks(id)});
+    }
+    final playlist = RegExp(
+      r'^/api/playlists(?:/([^/]+)(?:/(batch/add|batch/remove))?)?$',
+    ).firstMatch(path);
+    if (playlist != null && method != 'GET') {
+      return _playlist(method, playlist[1], playlist[2], body);
     }
     if (path == '/api/session/local-all') {
       return (

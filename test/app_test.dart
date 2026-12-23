@@ -8,6 +8,7 @@ import 'package:audiobooks/core/account.dart';
 import 'package:audiobooks/core/api/abs_client.dart';
 import 'package:audiobooks/core/db/database.dart';
 import 'package:audiobooks/core/session.dart';
+import 'package:audiobooks/features/profile/profile_screen.dart';
 import 'package:audiobooks/features/settings/settings_screen.dart';
 import 'package:audiobooks/core/update/updater.dart';
 import 'package:crypto/crypto.dart';
@@ -15,6 +16,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_abs.dart';
@@ -112,6 +114,7 @@ void main() {
           ),
           initialStateProvider.overrideWithValue((state: state, tokens: saved)),
           updatePlatformProvider.overrideWithValue(updates),
+          exportFolderProvider.overrideWithValue(() async => folder),
         ],
         child: RepaintBoundary(key: boundary, child: const AudiobooksApp()),
       ),
@@ -158,9 +161,11 @@ void main() {
       await server.stop();
       await folder.delete(recursive: true);
     });
+    // Requests cut off by this still have to finish failing.
+    await tester.pump(const Duration(seconds: 1));
   });
 
-  Future<void> signIn(WidgetTester tester) async {
+  Future<void> signIn(WidgetTester tester, {bool stayHome = false}) async {
     await tester.enterText(
       find.byKey(const Key('address')),
       server.url.authority,
@@ -170,6 +175,13 @@ void main() {
     await tester.enterText(find.byKey(const Key('username')), FakeAbs.username);
     await tester.enterText(find.byKey(const Key('password')), FakeAbs.password);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(tester, until: find.text('Currently listening'));
+    if (stayHome) return;
+    // The sidebar item, or the tab on a phone.
+    final side = find.bySemanticsLabel('Library');
+    await tester.tap(
+      side.evaluate().isEmpty ? find.text('Library').last : side.first,
+    );
     await settle(tester, until: find.text('Dune'));
   }
 
@@ -194,6 +206,8 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('password')), FakeAbs.password);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(tester, until: find.text('Currently listening'));
+    await tester.tap(find.bySemanticsLabel('Library').first);
     await settle(tester, until: find.text('Dune'));
     expect(tokens.values, hasLength(1));
     final saved = File('${folder.path}/app.json').readAsStringSync();
@@ -398,6 +412,119 @@ void main() {
     expect(player.playing, isFalse);
     await picture(tester, 'desktop-library-player');
   });
+
+  appTest('home and profile', (tester) async {
+    final now = DateTime.now();
+    for (final (back, minutes) in [48, 95, 72, 0, 61, 55, 40].indexed) {
+      final d = DateTime(now.year, now.month, now.day - 6 + back);
+      server.days['$d'.substring(0, 10)] = minutes * 60;
+    }
+    server.days['2020-01-01'] = 1480000;
+    server.audio['circe'] = [(File('${folder.path}/none.mp3'), 43200)];
+    server.setPlanned(['hobbit', 'martian', 'sapiens']);
+    await open(tester, const Size(1280, 900));
+    await signIn(tester, stayHome: true);
+    await settle(tester, until: find.text('Recently added'));
+    await picture(tester, 'desktop-home');
+    await tester.tap(find.text('Circe').first);
+    await settle(tester);
+    expect(engine.playing, isTrue);
+    await tester.tap(find.byTooltip('Book details').first);
+    await settle(tester, until: find.byTooltip('Back'));
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+
+    await tester.tap(find.bySemanticsLabel('Profile').first);
+    await settle(tester, until: find.text('Day streak'));
+    await settle(tester, until: find.text('417h'));
+    expect(find.text('3'), findsOneWidget, reason: 'days in a row');
+    expect(find.text('40m'), findsOneWidget);
+    await picture(tester, 'desktop-profile');
+
+    await tester.tap(find.text('Planned'));
+    await settle(tester, until: find.text('The Hobbit'));
+    await picture(tester, 'desktop-profile-planned');
+    double y(String title) => tester.getTopLeft(find.text(title)).dy;
+    expect(y('The Hobbit'), lessThan(y('Sapiens')));
+    await tester.tap(find.byTooltip('More for Sapiens'));
+    await settle(tester, until: find.text('Move up'));
+    await tester.tap(find.text('Move up'));
+    await settle(tester);
+    expect(server.planned, ['hobbit', 'sapiens', 'martian']);
+    // Drag the first one below the second.
+    final handle = find.byIcon(Symbols.drag_handle_rounded).first;
+    final drag = await tester.startGesture(tester.getCenter(handle));
+    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 10; i++) {
+      await drag.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await drag.up();
+    await settle(tester);
+    expect(server.planned, ['sapiens', 'hobbit', 'martian']);
+    expect(y('Sapiens'), lessThan(y('The Hobbit')));
+    await tester.tap(find.byTooltip('More for The Hobbit'));
+    await settle(tester, until: find.text('Remove from Planned'));
+    await tester.tap(find.text('Remove from Planned'));
+    await settle(tester, until: find.text('Undo'));
+    await settle(tester);
+    expect(server.planned, ['sapiens', 'martian']);
+    await tester.tap(find.text('Undo'));
+    await settle(tester);
+    expect(server.planned, ['sapiens', 'hobbit', 'martian']);
+
+    await tester.tap(find.text('Completed').last);
+    await settle(tester, until: find.byTooltip('Rating and note'));
+    await tester.tap(find.byTooltip('Rating and note'));
+    await settle(tester, until: find.text('Saved on this device only'));
+    await tester.tap(find.byTooltip('4 stars'));
+    await tester.enterText(find.byType(TextField).last, 'Witty');
+    await picture(tester, 'desktop-note');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await settle(tester, until: find.textContaining('4 stars'));
+    expect(find.text('Witty'), findsOneWidget);
+    await picture(tester, 'desktop-profile-completed');
+    await tester.tap(find.text('Export ratings and notes'));
+    await settle(tester, until: find.textContaining('Saved as'));
+    final csv = folder.listSync().whereType<File>().singleWhere(
+      (f) => f.path.endsWith('.csv'),
+    );
+    expect(csv.readAsStringSync(), contains('"Emma","Jane Austen"'));
+    expect(csv.readAsStringSync(), contains('"4","Witty"'));
+
+    // Planning from a book's own page.
+    await tester.tap(find.bySemanticsLabel('Library').first);
+    await settle(tester);
+    await tester.tap(find.text('Dracula'));
+    await settle(tester, until: find.text('Add to Planned'));
+    await tester.tap(find.text('Add to Planned'));
+    await settle(tester, until: find.text('Planned'));
+    await settle(tester);
+    expect(server.planned.last, 'dracula');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+  });
+
+  appTest('home and profile on a phone, with large text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester, const Size(390, 844));
+    await signIn(tester, stayHome: true);
+    await picture(tester, 'phone-home-large-text');
+    await tester.tap(find.text('Profile'));
+    await settle(tester, until: find.text('Day streak'));
+    await picture(tester, 'phone-profile-large-text');
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await settle(tester);
+    await picture(tester, 'phone-profile');
+    await tester.tap(find.text('Planned'));
+    await settle(tester, until: find.text('Nothing planned yet.'));
+    await tester.tap(find.byTooltip('Settings'));
+    await settle(tester, until: find.text('Signed in as'));
+    await tester.tap(find.text('Home').last);
+    await settle(tester);
+    await picture(tester, 'phone-home');
+  }, platform: TargetPlatform.android);
 
   appTest('downloads a book and shows it everywhere', (tester) async {
     server.audio['dune'] = [

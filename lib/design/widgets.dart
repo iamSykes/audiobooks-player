@@ -184,3 +184,100 @@ class EmptyState extends StatelessWidget {
     ),
   );
 }
+
+/// A chip that opens a list of choices.
+class ChoiceMenu<T> extends StatelessWidget {
+  const ChoiceMenu({
+    required this.tooltip,
+    required this.label,
+    required this.active,
+    required this.value,
+    required this.options,
+    required this.onSelected,
+    super.key,
+  });
+
+  final String tooltip, label;
+  final bool active;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(right: Space.s2),
+    child: MenuAnchor(
+      menuChildren: [
+        for (final MapEntry(:key, value: text) in options.entries)
+          MenuItemButton(
+            onPressed: () => onSelected(key),
+            leadingIcon: Icon(
+              Symbols.check_rounded,
+              size: 18,
+              color: key == value ? context.colors.accent : Colors.transparent,
+            ),
+            child: Text(text),
+          ),
+      ],
+      builder: (context, menu, _) => Semantics(
+        hint: tooltip,
+        child: AppChip(
+          label: label,
+          opensMenu: true,
+          selected: active,
+          onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+        ),
+      ),
+    ),
+  );
+}
+
+class SearchField extends StatelessWidget {
+  const SearchField({
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+    this.fieldKey,
+    super.key,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+
+  /// Also called, with nothing, when the search is cleared.
+  final ValueChanged<String> onChanged;
+  final Key? fieldKey;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) => TextField(
+      key: fieldKey,
+      controller: controller,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      style: context.type.callout,
+      decoration: InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: context.colors.fill,
+        hintText: hint,
+        prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+        suffixIcon: controller.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Symbols.close_rounded, size: 18),
+                onPressed: () {
+                  controller.clear();
+                  onChanged('');
+                },
+              ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(Corner.control),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    ),
+  );
+}
