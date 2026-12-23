@@ -24,7 +24,7 @@ class UpdateState {
 
   final UpdateStep step;
 
-  /// A folder on Windows, an address or a Google Drive link on Android.
+  /// A folder on Windows, a web address on Android.
   final String source;
   final UpdateInfo? info;
   final double progress;
@@ -58,7 +58,7 @@ class UpdatePlatform {
       // Windows takes updates only from its own disk. Unlike Android, it would
       // not notice a file changed by someone else on the network.
       : isAndroid
-      ? DriveSource.tryParse(source) ?? HttpSource.tryParse(source)
+      ? HttpSource.tryParse(source)
       : FolderSource(source);
 }
 

@@ -96,62 +96,35 @@ void main() {
     await expectLater(source.readList(), fails);
   });
 
-  test('a phone finds the update in Google Drive', () async {
-    const list = 'list-id_12345', apk = 'apk-id_123456';
-    const link = 'https://drive.google.com';
-    for (final text in [
-      '$link/file/d/$list/view?usp=sharing',
-      '$link/open?id=$list',
-      ' $link/uc?id=$list&export=download ',
-    ]) {
-      expect(DriveSource.tryParse(text)?.listId, list);
-    }
-    for (final text in [
-      '192.168.1.20:13400',
-      '$link/drive',
-      'http://a.b/d/$list',
-    ]) {
-      expect(DriveSource.tryParse(text), isNull);
-    }
-
-    var shared = true;
+  test('says what is wrong with a web address or with the PC', () async {
     final web = await HttpServer.bind('127.0.0.1', 0);
-    addTearDown(() => web.close(force: true));
     web.listen((r) async {
-      final id = r.uri.queryParameters['id'];
-      if (!shared) {
-        r.response.headers.contentType = ContentType.html;
-        r.response.write('<html>Sign in</html>');
-      } else if (id == list) {
-        r.response.write(
-          jsonEncode({
-            'android': {
-              'version': '1.0.0',
-              'build': 2,
-              'file': 'app-2.apk',
-              'sha256': '${sha256.convert(content)}',
-              'size': content.length,
-              'driveId': apk,
-            },
-          }),
-        );
-      } else if (id == apk) {
-        r.response.add(content);
+      // Like GitHub, which sends downloads on to another address.
+      if (r.uri.path == '/me/app/releases/latest/download/$updateList') {
+        await r.response.redirect(Uri(path: '/files/list'));
+      } else if (r.uri.path == '/files/list') {
+        r.response.write('found');
       } else {
         r.response.statusCode = 404;
       }
       await r.response.close();
     });
-    final source = DriveSource(
-      list,
-      server: Uri.parse('http://127.0.0.1:${web.port}/download'),
+    final at = 'http://127.0.0.1:${web.port}';
+    final source = HttpSource.tryParse('$at/me/app/releases/latest/download')!;
+    expect(source.isWeb, isFalse);
+    expect(await source.readList(), 'found');
+    Matcher says(String text) => throwsA(
+      isA<UpdateException>().having(
+        (e) => e.message,
+        'message',
+        contains(text),
+      ),
     );
-    final target = File(p.join(temp.path, 'got.apk'));
-    await fetchUpdate(source, await info(source), target, (_) {});
-    expect(target.readAsBytesSync(), content);
-    await expectLater(source.open('other.apk'), fails);
-    shared = false;
-    await expectLater(source.readList(), fails);
+    await expectLater(source.open('none.apk'), says('Your PC'));
+    await web.close(force: true);
+    await expectLater(source.readList(), says("Can't reach your PC"));
+    final secure = HttpSource.tryParse(at.replaceFirst('http', 'https'))!;
+    await expectLater(secure.readList(), says("Can't reach 127.0.0.1"));
   });
 
   group('replacing the Windows app', () {

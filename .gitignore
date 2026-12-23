@@ -47,6 +47,3 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
-
-# Where updates are published in Google Drive.
-/tool/drive.json

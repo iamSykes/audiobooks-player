@@ -39,8 +39,8 @@ class UpdateSection extends ConsumerWidget {
                           '"Share with my phone". Then enter the address it '
                           'shows.'
                     : 'Choose the folder that updates are built into.'
-              : platform.open(s.source) is DriveSource
-              ? 'Updates come from Google Drive'
+              : s.source.startsWith('https://github.com/')
+              ? 'Updates come from GitHub'
               : 'Updates come from ${s.source}',
           style: quiet,
         ),
@@ -142,7 +142,7 @@ class _SourceDialogState extends State<_SourceDialog> {
       autocorrect: false,
       decoration: InputDecoration(
         labelText: widget.android
-            ? 'Google Drive link, or address of your PC'
+            ? 'Web address, or address of your PC'
             : 'Folder',
         hintText: widget.android ? '192.168.1.20:${UpdateShare.port}' : null,
       ),
