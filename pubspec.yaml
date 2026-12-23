@@ -1,7 +1,7 @@
 name: audiobooks
 description: "An Audiobookshelf client for Windows and Android."
 publish_to: 'none'
-version: 0.1.7+12
+version: 0.1.8+13
 
 environment:
   sdk: ^3.14.4
