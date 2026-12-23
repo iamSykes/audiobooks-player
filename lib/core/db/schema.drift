@@ -1,0 +1,258 @@
+-- The database schema. Source of truth from Phase 3 on (began as Phase 1's schema.sql).
+-- One file per account. *_at = Unix ms, *_s = seconds on the whole-book timeline.
+
+CREATE TABLE library (
+  id             TEXT NOT NULL PRIMARY KEY,
+  name           TEXT NOT NULL,
+  icon           TEXT,
+  display_order  INTEGER NOT NULL DEFAULT 0,
+  last_crawl_at  INTEGER
+) AS LibraryRow;
+
+CREATE TABLE item (
+  pk                INTEGER PRIMARY KEY,          -- also the FTS rowid
+  id                TEXT NOT NULL UNIQUE,         -- ABS libraryItemId
+  library_id        TEXT NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+  media_id          TEXT NOT NULL,                -- ABS book id
+  title             TEXT NOT NULL,
+  title_sort        TEXT NOT NULL,
+  subtitle          TEXT,
+  author_display    TEXT,                         -- "A, B": avoids joins in lists
+  author_sort       TEXT,
+  narrator_display  TEXT,
+  series_display    TEXT,
+  description       TEXT,                         -- as the server has it, often HTML
+  publisher         TEXT,
+  published_year    INTEGER,
+  language          TEXT,
+  isbn              TEXT,
+  asin              TEXT,
+  explicit          BOOLEAN NOT NULL DEFAULT 0,
+  duration_s        REAL NOT NULL DEFAULT 0,
+  size_bytes        INTEGER NOT NULL DEFAULT 0,
+  num_tracks        INTEGER NOT NULL DEFAULT 0,
+  has_cover         BOOLEAN NOT NULL DEFAULT 0,
+  cover_palette     TEXT,                         -- JSON, sampled on device for Now Playing
+  added_at          INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,             -- from the server list
+  detail_updated_at INTEGER,                      -- updated_at when tracks/chapters were last stored
+  last_seen_crawl   INTEGER NOT NULL DEFAULT 0,
+  removed_at        INTEGER                       -- soft delete: downloads and queued work survive
+) AS ItemRow;
+-- One per sort order. The condition must match the one in library_queries.dart,
+-- so counting and jumping deep into a huge library only reads the index.
+CREATE INDEX item_by_title    ON item(library_id, title_sort)  WHERE removed_at IS NULL AND num_tracks > 0;
+CREATE INDEX item_by_author   ON item(library_id, author_sort, title_sort) WHERE removed_at IS NULL AND num_tracks > 0;
+CREATE INDEX item_by_added    ON item(library_id, added_at)    WHERE removed_at IS NULL AND num_tracks > 0;
+CREATE INDEX item_by_duration ON item(library_id, duration_s)  WHERE removed_at IS NULL AND num_tracks > 0;
+CREATE INDEX item_needs_detail ON item(pk)
+  WHERE removed_at IS NULL AND (detail_updated_at IS NULL OR detail_updated_at < updated_at);
+
+CREATE TABLE track (
+  item_id        TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+  track_index    INTEGER NOT NULL,
+  ino            TEXT NOT NULL,                   -- file id used in ABS file URLs
+  filename       TEXT NOT NULL,
+  mime_type      TEXT,
+  codec          TEXT,
+  start_offset_s REAL NOT NULL,
+  duration_s     REAL NOT NULL,
+  size_bytes     INTEGER,
+  PRIMARY KEY (item_id, track_index)
+) WITHOUT ROWID AS TrackRow;
+
+CREATE TABLE chapter (
+  item_id       TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+  chapter_index INTEGER NOT NULL,
+  title         TEXT NOT NULL,
+  start_s       REAL NOT NULL,
+  end_s         REAL NOT NULL,
+  PRIMARY KEY (item_id, chapter_index)
+) WITHOUT ROWID AS ChapterRow;
+
+CREATE TABLE author (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL) AS AuthorRow;
+CREATE TABLE item_author (
+  item_id   TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES author(id) ON DELETE CASCADE,
+  position  INTEGER NOT NULL,
+  PRIMARY KEY (item_id, author_id)
+) WITHOUT ROWID AS ItemAuthorRow;
+CREATE INDEX item_author_rev ON item_author(author_id);
+
+CREATE TABLE series (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL) AS SeriesRow;
+CREATE TABLE item_series (
+  item_id       TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+  series_id     TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  sequence      TEXT,                             -- ABS allows "1.5", "2-3"
+  sequence_sort REAL,
+  PRIMARY KEY (item_id, series_id)
+) WITHOUT ROWID AS ItemSeriesRow;
+CREATE INDEX item_series_rev ON item_series(series_id, sequence_sort);
+
+-- Narrators, genres and tags are plain strings in ABS, so one table covers all three.
+CREATE TABLE item_facet (
+  item_id TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE,
+  kind    TEXT NOT NULL CHECK (kind IN ('narrator','genre','tag')),
+  value   TEXT NOT NULL,
+  PRIMARY KEY (item_id, kind, value)
+) WITHOUT ROWID AS ItemFacetRow;
+CREATE INDEX item_facet_rev ON item_facet(kind, value);
+
+-- Written by the library repository in the same transaction as item (rowid = item.pk).
+CREATE VIRTUAL TABLE item_fts USING fts5(
+  title, subtitle, authors, narrators, series, genres,
+  tokenize = 'unicode61 remove_diacritics 2',
+  prefix = '2 3'
+);
+
+-- Collections are shared by everyone on the server, playlists belong to the user.
+CREATE TABLE shelf (
+  id          TEXT NOT NULL PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('collection','playlist')),
+  library_id  TEXT NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  description TEXT,
+  updated_at  INTEGER
+) AS ShelfRow;
+CREATE TABLE shelf_item (
+  shelf_id TEXT NOT NULL REFERENCES shelf(id) ON DELETE CASCADE,
+  item_id  TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (shelf_id, item_id)
+) WITHOUT ROWID AS ShelfItemRow;
+CREATE INDEX shelf_item_order ON shelf_item(shelf_id, position);
+
+-- ───────────────────────── User state (never cascades from item) ─────────────
+
+-- What the UI shows, next to the last state both sides agreed on (base_*).
+-- base_* is what makes real conflict detection possible.
+CREATE TABLE progress (
+  item_id          TEXT NOT NULL PRIMARY KEY,
+  server_id        TEXT,                          -- ABS mediaProgress id
+  position_s       REAL NOT NULL DEFAULT 0,
+  duration_s       REAL NOT NULL DEFAULT 0,
+  is_finished      BOOLEAN NOT NULL DEFAULT 0,
+  started_at       INTEGER,
+  finished_at      INTEGER,
+  hidden           BOOLEAN NOT NULL DEFAULT 0,    -- hideFromContinueListening
+  updated_at       INTEGER NOT NULL,
+  dirty            BOOLEAN NOT NULL DEFAULT 0,
+  base_position_s  REAL,
+  base_is_finished BOOLEAN,
+  base_updated_at  INTEGER                        -- server lastUpdate at last agreement
+) AS ProgressRow;
+CREATE INDEX progress_current  ON progress(updated_at)  WHERE is_finished = 0 AND hidden = 0;
+CREATE INDEX progress_finished ON progress(finished_at) WHERE is_finished = 1;
+
+-- "Planned to Listen", in the user's order. Local truth for the shelf, because ABS
+-- deletes a playlist when it becomes empty and cannot span libraries.
+CREATE TABLE planned (
+  item_id    TEXT NOT NULL PRIMARY KEY,
+  library_id TEXT NOT NULL,
+  position   INTEGER NOT NULL,
+  added_at   INTEGER NOT NULL
+) AS PlannedRow;
+CREATE INDEX planned_order ON planned(library_id, position);
+
+CREATE TABLE bookmark (
+  item_id    TEXT NOT NULL,
+  time_s     INTEGER NOT NULL,                    -- ABS identifies a bookmark by (item, time)
+  title      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  on_server  BOOLEAN NOT NULL DEFAULT 0,          -- 1 + missing remotely = deleted elsewhere
+  PRIMARY KEY (item_id, time_s)
+) WITHOUT ROWID AS BookmarkRow;
+
+-- ABS has no rating or note field, so these stay on this device (see decision 3).
+CREATE TABLE item_note (
+  item_id    TEXT NOT NULL PRIMARY KEY,
+  rating     INTEGER CHECK (rating BETWEEN 1 AND 5),
+  note       TEXT,
+  updated_at INTEGER NOT NULL
+) AS ItemNoteRow;
+
+-- ───────────────────────── Sync queue ────────────────────────────────────────
+
+-- One row per continuous listening stretch, online or offline. Totals are absolute,
+-- so re-sending a row is harmless. Closed when synced, pruned after 30 days.
+CREATE TABLE listening_session (
+  id               TEXT NOT NULL PRIMARY KEY,              -- client UUIDv4, reused as the ABS session id
+  item_id          TEXT NOT NULL,
+  media_id         TEXT NOT NULL,
+  display_title    TEXT NOT NULL,
+  display_author   TEXT,
+  duration_s       REAL NOT NULL,
+  start_position_s REAL NOT NULL,
+  position_s       REAL NOT NULL,
+  listened_s       REAL NOT NULL DEFAULT 0,       -- wall-clock seconds, as ABS counts them
+  play_method      INTEGER NOT NULL,              -- ABS PlayMethod value
+  started_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  is_open          BOOLEAN NOT NULL DEFAULT 1,
+  synced_at        INTEGER,                       -- updated_at value the server last accepted
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  last_error       TEXT,
+  CHECK (listened_s >= 0)
+) AS ListeningSessionRow;
+CREATE INDEX listening_session_unsynced ON listening_session(updated_at)
+  WHERE synced_at IS NULL OR synced_at < updated_at;
+
+-- Everything that is not listening time: finished flags, bookmarks, planned shelf.
+-- A newer change to the same thing replaces the older one.
+CREATE TABLE outbox (
+  seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity_key      TEXT NOT NULL UNIQUE,           -- e.g. 'bookmark:<item>:<time>'
+  kind            TEXT NOT NULL CHECK (kind IN (
+                    'progress.set','progress.hide',
+                    'bookmark.put','bookmark.delete',
+                    'planned.push')),
+  payload         TEXT NOT NULL CHECK (json_valid(payload)),
+  created_at      INTEGER NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT
+) AS OutboxRow;
+
+-- The position that lost, kept so the user can jump back to it.
+CREATE TABLE sync_conflict (
+  id             INTEGER PRIMARY KEY,
+  item_id        TEXT NOT NULL,
+  kept           TEXT NOT NULL CHECK (kept IN ('local','remote')),
+  local_state    TEXT NOT NULL CHECK (json_valid(local_state)),
+  remote_state   TEXT NOT NULL CHECK (json_valid(remote_state)),
+  detected_at    INTEGER NOT NULL,
+  resolved_at    INTEGER
+) AS SyncConflictRow;
+
+-- ───────────────────────── Downloads ─────────────────────────────────────────
+
+CREATE TABLE download (
+  item_id         TEXT NOT NULL PRIMARY KEY,
+  status          TEXT NOT NULL CHECK (status IN ('queued','running','paused','complete','failed')),
+  item_updated_at INTEGER NOT NULL,               -- server version that was downloaded
+  metadata        TEXT NOT NULL CHECK (json_valid(metadata)), -- title/chapters/tracks snapshot
+  total_bytes     INTEGER NOT NULL DEFAULT 0,
+  requested_at    INTEGER NOT NULL,
+  completed_at    INTEGER,
+  keep            BOOLEAN NOT NULL DEFAULT 0,     -- exempt from auto-delete
+  last_error      TEXT
+) AS DownloadRow;
+CREATE TABLE download_file (
+  item_id        TEXT NOT NULL REFERENCES download(item_id) ON DELETE CASCADE,
+  track_index    INTEGER NOT NULL,                -- -1 = cover
+  relative_path  TEXT NOT NULL,                   -- relative to the downloads folder, so it can move
+  expected_bytes INTEGER,
+  received_bytes INTEGER NOT NULL DEFAULT 0,
+  task_id        TEXT,
+  status         TEXT NOT NULL CHECK (status IN ('queued','running','paused','complete','failed')),
+  PRIMARY KEY (item_id, track_index)
+) WITHOUT ROWID AS DownloadFileRow;
+
+-- ───────────────────────── Stats and bookkeeping ─────────────────────────────
+
+CREATE TABLE listening_day (                      -- from /me/listening-stats "days"
+  day       TEXT NOT NULL PRIMARY KEY CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  seconds   REAL NOT NULL
+) WITHOUT ROWID AS ListeningDayRow;
+
+CREATE TABLE kv ("key" TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID AS KvRow;

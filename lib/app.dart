@@ -1,0 +1,262 @@
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core/session.dart';
+import 'design/theme.dart';
+import 'design/widgets.dart';
+import 'features/connect/connect_screen.dart';
+import 'features/library/library_screen.dart';
+import 'features/player/mini_player.dart';
+import 'features/player/player_keys.dart';
+import 'features/settings/settings_screen.dart';
+
+class AudiobooksApp extends ConsumerWidget {
+  const AudiobooksApp({this.updateFailed = false, super.key});
+
+  /// True after an update that had to be undone.
+  final bool updateFailed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    return MaterialApp(
+      title: 'Audiobooks',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
+      themeMode: ThemeMode.values.byName(ref.watch(themeProvider)),
+      builder: (context, child) =>
+          updateFailed ? _UpdateFailed(child: child!) : child!,
+      home: session == null
+          ? const ConnectScreen()
+          : Shell(key: ObjectKey(session)),
+    );
+  }
+}
+
+/// Bottom tabs on narrow windows, a sidebar on wide ones. Home, Downloads and
+/// Profile join these as they are built.
+class Shell extends ConsumerStatefulWidget {
+  const Shell({super.key});
+
+  @override
+  ConsumerState<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends ConsumerState<Shell> {
+  static const _places = [
+    (Symbols.library_books_rounded, 'Library'),
+    (Symbols.settings_rounded, 'Settings'),
+  ];
+  int _index = 0;
+  bool? _collapsed;
+  late final AppLifecycleListener _lifecycle;
+  PlayerKeys? _keys;
+
+  @override
+  void initState() {
+    super.initState();
+    final session = ref.read(sessionProvider);
+    if (session != null) _keys = PlayerKeys(session.player);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: () async {
+        await ref.read(sessionProvider)?.beforeExit();
+        return AppExitResponse.exit;
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _keys?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final page = IndexedStack(
+      index: _index,
+      children: const [LibraryScreen(), SettingsScreen()],
+    );
+    if (width < 600) {
+      return Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Expanded(child: page),
+              const MiniPlayer(),
+            ],
+          ),
+        ),
+        bottomNavigationBar: NavigationBar(
+          backgroundColor: context.colors.canvas,
+          indicatorColor: context.colors.accentSoft,
+          selectedIndex: _index,
+          onDestinationSelected: (i) => setState(() => _index = i),
+          destinations: [
+            for (final (icon, label) in _places)
+              NavigationDestination(icon: Icon(icon), label: label),
+          ],
+        ),
+      );
+    }
+    final collapsed = _collapsed ?? width < 1024;
+    return Scaffold(
+      body: Row(
+        children: [
+          AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 380),
+            curve: Curves.easeOutCubic,
+            width: collapsed ? 72 : 240,
+            decoration: BoxDecoration(
+              color: context.colors.sidebar,
+              border: Border(
+                right: BorderSide(color: context.colors.separator),
+              ),
+            ),
+            padding: const EdgeInsets.all(Space.s3),
+            child: Column(
+              children: [
+                _SideItem(
+                  icon: Symbols.dock_to_right_rounded,
+                  label: collapsed ? 'Show sidebar' : 'Hide sidebar',
+                  showLabel: false,
+                  selected: false,
+                  onPressed: () => setState(() => _collapsed = !collapsed),
+                ),
+                for (final (i, (icon, label)) in _places.indexed)
+                  _SideItem(
+                    icon: icon,
+                    label: label,
+                    showLabel: !collapsed,
+                    selected: _index == i,
+                    onPressed: () => setState(() => _index = i),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Column(
+              children: [
+                Expanded(child: page),
+                const MiniPlayer(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SideItem extends StatelessWidget {
+  const _SideItem({
+    required this.icon,
+    required this.label,
+    required this.showLabel,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool showLabel, selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? context.colors.onAccentSoft : context.colors.text;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Tooltip(
+        message: showLabel ? '' : label,
+        excludeFromSemantics: true,
+        child: Pressable(
+          label: label,
+          selected: selected,
+          color: selected ? context.colors.accentSoft : null,
+          onPressed: onPressed,
+          child: SizedBox(
+            height: 36,
+            width: double.infinity,
+            child: ClipRect(
+              child: Row(
+                children: [
+                  const SizedBox(width: Space.s3),
+                  Icon(icon, size: 20, color: color),
+                  if (showLabel)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: Space.s3),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.clip,
+                          style: context.type.callout.copyWith(color: color),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says once that an update was undone, above whatever is on screen.
+class _UpdateFailed extends StatefulWidget {
+  const _UpdateFailed({required this.child});
+  final Widget child;
+
+  @override
+  State<_UpdateFailed> createState() => _UpdateFailedState();
+}
+
+class _UpdateFailedState extends State<_UpdateFailed> {
+  bool _shown = true;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (_shown)
+        Material(
+          color: context.colors.raised,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.s4,
+              vertical: Space.s2,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'The update did not work, so the previous version is '
+                    'still in use. Close other Audiobooks windows and try '
+                    'again.',
+                    style: context.type.callout,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _shown = false),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      Expanded(child: widget.child),
+    ],
+  );
+}

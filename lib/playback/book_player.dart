@@ -1,0 +1,719 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:flutter/foundation.dart';
+
+import '../core/api/abs_client.dart';
+import '../core/api/api_exception.dart';
+import '../core/db/database.dart';
+import '../core/format.dart';
+import '../sync/progress_store.dart';
+import '../sync/progress_sync.dart';
+import 'audio_engine.dart';
+
+@immutable
+class LoadedBook {
+  const LoadedBook(this.item, this.chapters);
+  final ItemRow item;
+
+  /// Never empty: a book without chapters is one long chapter.
+  final List<ChapterRow> chapters;
+
+  double get duration => item.durationS;
+
+  int chapterAt(double position) {
+    var low = 0, high = chapters.length - 1;
+    while (low < high) {
+      final middle = (low + high + 1) ~/ 2;
+      chapters[middle].startS <= position + 0.05
+          ? low = middle
+          : high = middle - 1;
+    }
+    return low;
+  }
+}
+
+@immutable
+class SleepTimer {
+  const SleepTimer.after(DateTime this.until) : endOfChapter = null;
+  const SleepTimer.chapter(int this.endOfChapter) : until = null;
+
+  final DateTime? until;
+
+  /// The chapter whose end stops playback.
+  final int? endOfChapter;
+}
+
+/// Plays one book at a time and keeps track of the listening.
+///
+/// Knows nothing about screens, so a car or a headset can drive it too.
+class BookPlayer extends ChangeNotifier {
+  BookPlayer({
+    required this.db,
+    required this._client,
+    required this.sync,
+    required this.ensureDetails,
+    required this.createEngine,
+  });
+
+  static const minSpeed = 0.5, maxSpeed = 3.0;
+  static const _saveEvery = 5, _sendEvery = 15;
+  static const _fade = Duration(seconds: 20);
+
+  /// After a pause this long, listening counts as a new session.
+  static const _longPause = Duration(minutes: 30);
+  static const _retries = [
+    Duration(seconds: 1),
+    Duration(seconds: 4),
+    Duration(seconds: 10),
+  ];
+
+  final AppDatabase db;
+  final AbsClient _client;
+  final ProgressSync sync;
+  final Future<void> Function(String itemId) ensureDetails;
+  final AudioEngine Function() createEngine;
+  ProgressStore get _store => sync.store;
+
+  LoadedBook? get book => _book;
+  LoadedBook? _book;
+
+  /// Seconds from the start of the book. Changes several times a second, so
+  /// it has listeners of its own.
+  final position = ValueNotifier<double>(0);
+
+  /// What the listener asked for, even while the audio is still loading.
+  bool get playing => _playing;
+  bool _playing = false;
+
+  /// Waiting for audio.
+  bool get waiting => _playing && (_opening || _buffering);
+  bool _opening = false, _buffering = false;
+
+  String? get error => _error;
+  String? _error;
+
+  double get speed => _speed;
+  double _speed = 1;
+
+  SleepTimer? get sleep => _sleep;
+  SleepTimer? _sleep;
+
+  /// Where a jump came from, for a few seconds after it.
+  double? get undoPosition => _undo;
+  double? _undo;
+  Timer? _undoTimer;
+
+  /// A position from here or another device that lost against a newer one.
+  OtherPosition? get otherPosition => _other;
+  OtherPosition? _other;
+  double _listenedSinceOffer = 0;
+
+  AudioEngine? _engine;
+  StreamSubscription<EngineEvent>? _engineEvents;
+  StreamSubscription<ProgressRow?>? _progressRows;
+  StreamSubscription<OtherPosition?>? _conflicts;
+  List<StreamTrack>? _tracks;
+  Listening? _listening;
+  DateTime? _pausedAt;
+  Timer? _ticker;
+  final _sinceTick = Stopwatch();
+  int _ticks = 0, _day = 0, _attempt = 0;
+
+  /// Where the stream last broke off.
+  double? _brokeAt;
+
+  /// Goes up whenever another book, stream or press of Play takes over.
+  int _turn = 0;
+  int _savedAt = 0, _saving = 0;
+  bool _seeking = false, _shutDown = false, _faded = false;
+
+  int get chapter => _book?.chapterAt(position.value) ?? 0;
+
+  // ───────────────────────── Loading ─────────────────────────
+
+  /// Shows the last played book again after a restart, without playing it.
+  Future<void> restore() async {
+    try {
+      final id = await _store.setting('last_book');
+      if (id != null && _book == null && !_shutDown) await _show(id);
+    } catch (e) {
+      if (!_shutDown) rethrow;
+    }
+  }
+
+  /// Plays a book from [at], or from where the listener was.
+  Future<void> open(String itemId, {double? at}) async {
+    if (_book?.item.id == itemId) {
+      if (at != null) await seek(at, undoable: true);
+      return play();
+    }
+    await pause();
+    if (!await _show(itemId)) return;
+    if (at != null) _setPosition(at);
+    await play(resume: at == null);
+  }
+
+  Future<bool> _show(String itemId) async {
+    final turn = ++_turn;
+    await _closeStream();
+    final item = await (db.select(
+      db.item,
+    )..where((i) => i.id.equals(itemId))).getSingleOrNull();
+    if (item == null || turn != _turn || _shutDown) return false;
+    try {
+      await ensureDetails(itemId);
+    } on ApiException catch (_) {
+      // Without chapters the book is still playable, if the server answers.
+    }
+    final chapters =
+        await (db.select(db.chapter)
+              ..where((c) => c.itemId.equals(itemId))
+              ..orderBy([(c) => OrderingTerm(expression: c.chapterIndex)]))
+            .get();
+    final speed =
+        await _store.setting('speed:$itemId') ?? await _store.setting('speed');
+    final saved = await _store.progress(itemId);
+    if (turn != _turn || _shutDown) return false;
+
+    await _progressRows?.cancel();
+    await _conflicts?.cancel();
+    if (turn != _turn || _shutDown) return false;
+    _book = LoadedBook(item, [
+      ...chapters,
+      if (chapters.isEmpty)
+        ChapterRow(
+          itemId: itemId,
+          chapterIndex: 0,
+          title: item.title,
+          startS: 0,
+          endS: item.durationS,
+        ),
+    ]);
+    _speed = (double.tryParse(speed ?? '') ?? 1).clamp(minSpeed, maxSpeed);
+    _listening = null;
+    _pausedAt = null;
+    _error = null;
+    _undo = null;
+    _sleep = null;
+    _other = null;
+    _savedAt = saved?.updatedAt ?? 0;
+    position.value = saved?.positionS ?? 0;
+    _progressRows = _store.watchProgress(itemId).listen(_progressChanged);
+    _conflicts = _store.watchConflict(itemId, sync.now).listen((c) {
+      _other = c;
+      _listenedSinceOffer = 0;
+      notifyListeners();
+    });
+    notifyListeners();
+    return true;
+  }
+
+  /// Follows another device while nothing is playing here.
+  void _progressChanged(ProgressRow? row) {
+    if (row == null ||
+        row.dirty ||
+        _playing ||
+        _saving > 0 ||
+        row.updatedAt <= _savedAt ||
+        _book == null) {
+      return;
+    }
+    _savedAt = row.updatedAt;
+    if ((row.positionS - position.value).abs() < 1) return;
+    _setPosition(row.positionS);
+    unawaited(_moveEngine());
+  }
+
+  /// Takes the book away from the player.
+  Future<void> dismiss() async {
+    await pause();
+    _turn++;
+    await _closeStream();
+    await _progressRows?.cancel();
+    await _conflicts?.cancel();
+    _book = null;
+    _sleep = null;
+    await _store.saveSetting('last_book', '');
+    if (!_shutDown) notifyListeners();
+  }
+
+  // ───────────────────────── Playing ─────────────────────────
+
+  Future<void> toggle() => _playing ? pause() : play();
+
+  Future<void> play({bool resume = true}) async {
+    final book = _book;
+    if (book == null || _playing || _shutDown) return;
+    final turn = ++_turn;
+    // Whatever was still loading has just been replaced by this.
+    if (_opening) _tracks = null;
+    _opening = false;
+    _playing = true;
+    _error = null;
+    _attempt = 0;
+    _brokeAt = null;
+    // Ran out during a pause.
+    if (_sleep?.until?.isBefore(DateTime.now()) ?? false) _sleep = null;
+    notifyListeners();
+    unawaited(_store.saveSetting('last_book', book.item.id));
+
+    final away = _pausedAt == null
+        ? _longPause
+        : DateTime.now().difference(_pausedAt!);
+    if (away >= _longPause) _listening = null;
+    if (resume && away >= const Duration(minutes: 1)) {
+      // Another device may have gone further in the meantime.
+      _opening = true;
+      notifyListeners();
+      await sync
+          .refresh(book.item.id)
+          .timeout(const Duration(seconds: 3), onTimeout: () {});
+      if (turn != _turn || _shutDown) return;
+      _opening = false;
+    }
+    final from = position.value;
+    final saved = await _store.progress(book.item.id);
+    if (turn != _turn || _shutDown) return;
+    if (saved != null && saved.updatedAt > _savedAt) {
+      _savedAt = saved.updatedAt;
+      if (resume) _setPosition(saved.positionS);
+    }
+    // A finished book starts again, as it does on the server.
+    if (book.duration - position.value < finishedWithin ||
+        (resume && (saved?.isFinished ?? false))) {
+      _setPosition(0);
+    }
+    if (!_playing) return notifyListeners();
+    _startTicking();
+    if (_tracks == null) {
+      await _openStream();
+    } else {
+      if (position.value != from) await _moveEngine();
+      if (_playing && turn == _turn) await _engine?.play();
+    }
+  }
+
+  Future<void> pause() async {
+    if (!_playing) return;
+    _playing = false;
+    _pausedAt = DateTime.now();
+    _count();
+    _stopTicking();
+    notifyListeners();
+    // Nothing heard means nothing to report: the audio may not have loaded.
+    // Saving starts before anything is waited for, so that it cannot end up
+    // being about the next book.
+    final saved = _listening == null ? null : _save();
+    await _engine?.pause();
+    await _restoreVolume();
+    if (saved == null) return;
+    await saved;
+    unawaited(sync.push());
+  }
+
+  Future<void> _openStream() async {
+    final book = _book!, turn = ++_turn;
+    _opening = true;
+    notifyListeners();
+    try {
+      final tracks = await _client.stream(
+        book.item.id,
+        await sync.deviceInfo(),
+        player: 'audiobooks',
+      );
+      if (turn != _turn || _shutDown) return;
+      if (tracks.isEmpty) {
+        throw const PlaybackException('This book has no audio.');
+      }
+      final engine = _engine ??= createEngine();
+      _engineEvents ??= engine.events.listen(_engineEvent);
+      _tracks = tracks;
+      final (index, offset) = _locate(position.value);
+      final from = position.value;
+      await engine.open(tracks, index: index, offset: offset, speed: _speed);
+      if (turn != _turn || _shutDown) return;
+      _opening = false;
+      _sinceTick.reset();
+      if (position.value != from) await _moveEngine();
+      if (_playing && turn == _turn) await engine.play();
+      notifyListeners();
+    } on ApiException catch (e) {
+      _openFailed(
+        turn,
+        e.message,
+        // Trying again cannot help with these.
+        permanent:
+            e.error == ApiError.notFound ||
+            e.error == ApiError.forbidden ||
+            e.error == ApiError.unauthorized,
+      );
+    } on PlaybackException catch (e) {
+      _openFailed(turn, e.message);
+    }
+  }
+
+  void _openFailed(int turn, String message, {bool permanent = false}) {
+    if (turn != _turn || _shutDown) return;
+    _tracks = null;
+    if (!permanent && _playing && _attempt < _retries.length) {
+      final wait = _retries[_attempt++];
+      Timer(wait, () {
+        if (turn == _turn && _playing && !_shutDown) unawaited(_openStream());
+      });
+      return;
+    }
+    _opening = false;
+    _error = message;
+    unawaited(pause());
+    notifyListeners();
+  }
+
+  Future<void> _closeStream() async {
+    _tracks = null;
+    _opening = false;
+    _buffering = false;
+    await _engine?.pause();
+  }
+
+  void _engineEvent(EngineEvent event) {
+    final tracks = _tracks, book = _book;
+    if (tracks == null || book == null || _opening || _shutDown) return;
+    switch (event) {
+      case EnginePosition(:final index, :final seconds, :final buffering):
+        if (buffering != _buffering) {
+          _buffering = buffering;
+          notifyListeners();
+        }
+        if (_seeking || !_playing) return;
+        if (!buffering) _attempt = 0;
+        final before = chapter;
+        position.value = math.min(tracks[index].start + seconds, book.duration);
+        if (chapter != before) {
+          _checkSleep(before);
+          notifyListeners();
+        }
+      case EngineCompleted():
+        if (!_playing) return;
+        position.value = book.duration;
+        unawaited(pause());
+      case EngineFailed():
+        // The server may have restarted, which ends the old address.
+        _tracks = null;
+        if (!_playing) return;
+        final at = position.value;
+        if (_brokeAt != null && (at - _brokeAt!).abs() < 5) {
+          // Twice at the same spot: the file is shorter than the server
+          // says. Go on with the next one.
+          final next = tracks.where((t) => t.start > at).firstOrNull;
+          position.value = next?.start ?? book.duration;
+          _brokeAt = null;
+          if (next == null) {
+            unawaited(pause());
+            return;
+          }
+        } else {
+          _brokeAt = at;
+        }
+        unawaited(_openStream());
+    }
+  }
+
+  (int, double) _locate(double position) {
+    final tracks = _tracks!;
+    var i = tracks.length - 1;
+    while (i > 0 && tracks[i].start > position) {
+      i--;
+    }
+    final offset = position - tracks[i].start;
+    // The very end cannot be played from.
+    final last = math.max(0.0, tracks[i].duration - 0.5);
+    return (i, offset.clamp(0.0, last));
+  }
+
+  // ───────────────────────── Moving ─────────────────────────
+
+  void _setPosition(double seconds) =>
+      position.value = seconds.clamp(0.0, _book?.duration ?? 0.0);
+
+  /// Goes to [seconds]. With [undoable], the old spot is offered for a while.
+  Future<void> seek(double seconds, {bool undoable = false}) async {
+    if (_book == null) return;
+    if (undoable) {
+      _undo = position.value;
+      _undoTimer?.cancel();
+      _undoTimer = Timer(const Duration(seconds: 5), () {
+        _undo = null;
+        if (!_shutDown) notifyListeners();
+      });
+    }
+    _setPosition(seconds);
+    notifyListeners();
+    await _moveEngine();
+    await _save(listened: _playing);
+    if (!_playing) unawaited(sync.push());
+  }
+
+  Future<void> undo() async {
+    final back = _undo;
+    if (back == null) return;
+    _undo = null;
+    _undoTimer?.cancel();
+    await seek(back);
+  }
+
+  /// Brings the engine to [position]. Quick taps add up: only the last one is
+  /// carried out.
+  Future<void> _moveEngine() async {
+    final tracks = _tracks;
+    if (_seeking || _opening || tracks == null) return;
+    _seeking = true;
+    try {
+      double at;
+      do {
+        at = position.value;
+        final (index, offset) = _locate(at);
+        await _engine!.seek(index, offset);
+      } while (at != position.value && identical(tracks, _tracks));
+    } on PlaybackException catch (_) {
+      if (identical(tracks, _tracks)) {
+        _tracks = null;
+        if (_playing) unawaited(_openStream());
+      }
+    } finally {
+      _seeking = false;
+    }
+  }
+
+  Future<void> skip(double seconds) => seek(position.value + seconds);
+
+  Future<void> goToChapter(int index) async {
+    final chapters = _book?.chapters;
+    if (chapters == null) return;
+    await seek(
+      chapters[index.clamp(0, chapters.length - 1)].startS,
+      undoable: true,
+    );
+  }
+
+  Future<void> nextChapter() async {
+    if (chapter + 1 < (_book?.chapters.length ?? 0)) {
+      await goToChapter(chapter + 1);
+    }
+  }
+
+  /// To the start of this chapter, or of the one before when already there.
+  Future<void> previousChapter() async {
+    final book = _book;
+    if (book == null) return;
+    final into = position.value - book.chapters[chapter].startS;
+    await goToChapter(into > 3 ? chapter : chapter - 1);
+  }
+
+  Future<void> setSpeed(double value) async {
+    final book = _book;
+    if (book == null) return;
+    // In steps of 0.05, without rounding errors adding up.
+    _speed = ((value * 20).round() / 20).clamp(minSpeed, maxSpeed);
+    notifyListeners();
+    await _engine?.setSpeed(_speed);
+    await _store.saveSetting('speed:${book.item.id}', '$_speed');
+    await _store.saveSetting('speed', '$_speed');
+  }
+
+  // ───────────────────────── Sleep timer ─────────────────────────
+
+  void setSleep(SleepTimer? timer) {
+    _sleep = timer;
+    unawaited(_restoreVolume());
+    notifyListeners();
+  }
+
+  /// Time until the sleep timer stops playback, or null without one.
+  Duration? get sleepLeft {
+    final sleep = _sleep, book = _book;
+    if (sleep == null || book == null) return null;
+    if (sleep.until case final until?) {
+      final left = until.difference(DateTime.now());
+      return left.isNegative ? Duration.zero : left;
+    }
+    final end = book.chapters[sleep.endOfChapter!].endS;
+    final seconds = math.max(0.0, end - position.value) / _speed;
+    return Duration(milliseconds: (seconds * 1000).round());
+  }
+
+  /// [passed] is the chapter that just ended, if any.
+  void _checkSleep([int? passed]) {
+    final sleep = _sleep, left = sleepLeft;
+    if (sleep == null || left == null) return;
+    if (sleep.endOfChapter case final wanted?) {
+      if (chapter < wanted) return;
+      // Moved past it by hand: then it is about the chapter playing now.
+      if (chapter > wanted && passed != wanted) {
+        _sleep = SleepTimer.chapter(chapter);
+        return;
+      }
+    }
+    if (left == Duration.zero) {
+      _sleep = null;
+      unawaited(pause());
+    } else if (left < _fade) {
+      _faded = true;
+      unawaited(_engine?.setVolume(left.inMilliseconds / _fade.inMilliseconds));
+    } else {
+      unawaited(_restoreVolume());
+    }
+  }
+
+  Future<void> _restoreVolume() async {
+    if (!_faded) return;
+    _faded = false;
+    await _engine?.setVolume(1);
+  }
+
+  // ───────────────────────── Keeping track ─────────────────────────
+
+  static int _today() {
+    final d = DateTime.now();
+    return d.year * 10000 + d.month * 100 + d.day;
+  }
+
+  void _startTicking() {
+    _ticks = 0;
+    _day = _today();
+    _sinceTick
+      ..reset()
+      ..start();
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  void _stopTicking() {
+    _ticker?.cancel();
+    _ticker = null;
+    _sinceTick.stop();
+  }
+
+  void _tick() {
+    if (_today() != _day) {
+      // The server files a whole session under one date.
+      _day = _today();
+      _listening = null;
+    }
+    _count();
+    _checkSleep();
+    _ticks++;
+    if (_opening) return;
+    if (_ticks % _saveEvery == 0) unawaited(_save());
+    if (_ticks % _sendEvery == 0) unawaited(sync.push());
+  }
+
+  /// Adds the time since the last call, if there was sound.
+  void _count() {
+    final seconds = _sinceTick.elapsedMilliseconds / 1000;
+    _sinceTick.reset();
+    final book = _book;
+    if (book == null || _opening || _buffering || _tracks == null) return;
+    // More than this means the computer was asleep.
+    final heard = math.min(seconds, 5.0);
+    if (heard <= 0) return;
+    final listening = _listening ??= Listening(
+      itemId: book.item.id,
+      mediaId: book.item.mediaId,
+      title: book.item.title,
+      author: book.item.authorDisplay,
+      duration: book.duration,
+      startPosition: position.value,
+      startedAt: sync.now,
+    );
+    listening.listened += heard;
+    if (_other != null && (_listenedSinceOffer += heard) > 120) {
+      unawaited(dismissOther());
+    }
+  }
+
+  /// Moving while paused is not listening, so it makes no session.
+  Future<void> _save({bool listened = true}) async {
+    final book = _book;
+    if (book == null) return;
+    _saving++;
+    try {
+      _savedAt = await _store.savePosition(
+        book.item.id,
+        position.value,
+        duration: book.duration,
+        now: sync.now,
+        listening: listened ? _listening : null,
+      );
+    } finally {
+      _saving--;
+    }
+  }
+
+  // ───────────────────────── Other devices, bookmarks ─────────────────────────
+
+  Future<void> goToOther() async {
+    final other = _other, book = _book;
+    if (other == null || book == null) return;
+    await _store.resolveConflict(other.conflictId, sync.now);
+    if (other.finished) {
+      await pause();
+      await sync.setFinished(
+        book.item.id,
+        finished: true,
+        finishedAt: other.finishedAt,
+      );
+    } else {
+      await seek(other.position);
+    }
+  }
+
+  Future<void> dismissOther() async {
+    final other = _other;
+    if (other == null) return;
+    _other = null;
+    notifyListeners();
+    await _store.resolveConflict(other.conflictId, sync.now);
+  }
+
+  /// Marks a book finished, or as not started.
+  Future<void> setFinished(String itemId, {required bool finished}) async {
+    final loaded = _book?.item.id == itemId;
+    if (loaded) {
+      await pause();
+      _listening = null;
+    }
+    await sync.setFinished(itemId, finished: finished);
+    if (loaded && !finished) {
+      _setPosition(0);
+      await _moveEngine();
+    }
+  }
+
+  /// Saves a bookmark here and returns its time.
+  Future<int?> addBookmark() async {
+    final book = _book;
+    if (book == null) return null;
+    final time = position.value.floor();
+    await sync.addBookmark(
+      book.item.id,
+      time,
+      '${book.chapters[chapter].title}, ${formatClock(time.toDouble())}',
+    );
+    return time;
+  }
+
+  /// Saves the position and lets go of the audio and the database.
+  Future<void> shutDown() async {
+    await pause();
+    _shutDown = true;
+    _turn++;
+    _stopTicking();
+    _undoTimer?.cancel();
+    await _progressRows?.cancel();
+    await _conflicts?.cancel();
+    await _engineEvents?.cancel();
+    await _engine?.dispose();
+  }
+}

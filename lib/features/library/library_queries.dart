@@ -1,0 +1,395 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/db/database.dart';
+import '../../core/session.dart';
+import '../../sync/progress_store.dart';
+
+enum BookFilter {
+  all('All'),
+  inProgress('In progress'),
+  notStarted('Not started'),
+  finished('Finished');
+
+  const BookFilter(this.label);
+  final String label;
+}
+
+enum BookSort {
+  title('Title', 'i.title_sort'),
+  author('Author', 'i.author_sort, i.title_sort'),
+  added('Recently added', 'i.added_at DESC', 'i.pk DESC'),
+  duration('Longest first', 'i.duration_s DESC', 'i.pk DESC');
+
+  const BookSort(this.label, this.sql, [this.tie = 'i.pk']);
+  final String label;
+  final String sql;
+
+  /// Runs the same way as [sql], so one index gives the whole order.
+  final String tie;
+}
+
+@immutable
+class LibraryView {
+  const LibraryView({
+    this.libraryId,
+    this.search = '',
+    this.filter = BookFilter.all,
+    this.sort = BookSort.title,
+    this.genre,
+  });
+
+  /// Null means the first library.
+  final String? libraryId;
+  final String search;
+  final BookFilter filter;
+  final BookSort sort;
+  final String? genre;
+
+  LibraryView copyWith({
+    String? search,
+    BookFilter? filter,
+    BookSort? sort,
+    String? Function()? genre,
+  }) => LibraryView(
+    libraryId: libraryId,
+    search: search ?? this.search,
+    filter: filter ?? this.filter,
+    sort: sort ?? this.sort,
+    genre: genre == null ? this.genre : genre(),
+  );
+}
+
+/// The little a grid needs to draw one book.
+@immutable
+class Book {
+  const Book({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.hasCover,
+    required this.version,
+    required this.progress,
+    required this.finished,
+  });
+
+  final String id;
+  final String title;
+  final String? author;
+  final bool hasCover;
+  final int version;
+  final double progress;
+  final bool finished;
+}
+
+/// Turns typed text into a safe full-text query where every word may be
+/// unfinished: `herb dun` finds Dune by Frank Herbert.
+String? searchExpression(String text) {
+  final words = RegExp(
+    r'[\p{L}\p{N}\p{M}]+',
+    unicode: true,
+  ).allMatches(text).map((m) => '"${m[0]}"*');
+  return words.isEmpty ? null : words.join(' ');
+}
+
+class LibraryQueries {
+  LibraryQueries(this.db);
+  final AppDatabase db;
+  final _open = <Future<void> Function()>{};
+
+  /// Ends every query. The database cannot close while one is still listening,
+  /// and those behind another page are paused, so they never end by themselves.
+  Future<void> close() async {
+    await Future.wait([for (final end in _open.toList()) end()]);
+    _open.clear();
+  }
+
+  Stream<T> _tracked<T>(Stream<T> source) {
+    late final StreamController<T> out;
+    late StreamSubscription<T> sub;
+    Future<void> end() => sub.cancel();
+    out = StreamController<T>(
+      onListen: () {
+        sub = source.listen(out.add, onError: out.addError, onDone: out.close);
+        _open.add(end);
+      },
+      onPause: () => sub.pause(),
+      onResume: () => sub.resume(),
+      onCancel: () {
+        _open.remove(end);
+        return end();
+      },
+    );
+    return out.stream;
+  }
+
+  /// Listening that the server does not have yet.
+  Stream<Waiting> waiting() => _tracked(ProgressStore(db).watchWaiting());
+
+  Stream<List<BookmarkRow>> bookmarks(String itemId) =>
+      _tracked(ProgressStore(db).watchBookmarks(itemId));
+
+  /// Runs [query] now and again after changes to [tables], but never back to
+  /// back: a sync changes the tables many times a second, and a slow query
+  /// waits longer before it repeats.
+  Stream<T> _live<T>(
+    Set<ResultSetImplementation<dynamic, dynamic>> tables,
+    Future<T> Function() query,
+  ) {
+    late final StreamController<T> out;
+    StreamSubscription<void>? updates;
+    Timer? timer;
+    Future<void>? running;
+    var stale = false, ended = false;
+    var wait = const Duration(milliseconds: 50);
+
+    late void Function() schedule;
+    Future<void> run() async {
+      stale = false;
+      final watch = Stopwatch()..start();
+      try {
+        final value = await query();
+        if (!ended) out.add(value);
+      } catch (e, stack) {
+        if (!ended) out.addError(e, stack);
+      }
+      final ms = watch.elapsedMilliseconds * 4;
+      wait = Duration(milliseconds: ms.clamp(250, 5000));
+      running = null;
+      if (stale) schedule();
+    }
+
+    schedule = () {
+      stale = true;
+      if (ended || out.isPaused || running != null || timer != null) return;
+      timer = Timer(wait, () {
+        timer = null;
+        if (!ended) running = run();
+      });
+    };
+    Future<void> end() async {
+      ended = true;
+      timer?.cancel();
+      await updates?.cancel();
+      await running;
+    }
+
+    out = StreamController<T>(
+      onListen: () {
+        _open.add(end);
+        updates = db
+            .tableUpdates(TableUpdateQuery.onAllTables(tables))
+            .listen((_) => schedule());
+        running = run();
+      },
+      onResume: () {
+        if (stale) schedule();
+      },
+      onCancel: () {
+        _open.remove(end);
+        return end();
+      },
+    );
+    return out.stream;
+  }
+
+  Stream<List<LibraryRow>> libraries() => _tracked(
+    (db.select(db.library)..orderBy([
+          (l) => OrderingTerm(expression: l.displayOrder),
+          (l) => OrderingTerm(expression: l.name),
+        ]))
+        .watch(),
+  );
+
+  static const pageSize = 100;
+
+  /// The FROM and WHERE of a view. Conditions compare primary keys, which the
+  /// sort indexes contain, so book rows are not read just to be skipped.
+  (String, List<Variable>) _select(String libraryId, LibraryView view) {
+    final match = searchExpression(view.search);
+    final args = <Variable>[];
+    final sql = StringBuffer(
+      match == null
+          ? 'FROM item i WHERE '
+          : 'FROM item_fts f JOIN item i ON i.pk = f.rowid '
+                'WHERE item_fts MATCH ? AND ',
+    );
+    if (match != null) args.add(Variable(match));
+    // Books without audio (e-books only) cannot be played here.
+    sql.write('i.library_id = ? AND i.removed_at IS NULL AND i.num_tracks > 0');
+    args.add(Variable(libraryId));
+    if (view.genre != null) {
+      sql.write(
+        ' AND i.pk IN (SELECT x.pk FROM item_facet g '
+        "JOIN item x ON x.id = g.item_id WHERE g.kind = 'genre' AND g.value = ?)",
+      );
+      args.add(Variable(view.genre));
+    }
+    String progress(String where) =>
+        '(SELECT x.pk FROM progress p JOIN item x ON x.id = p.item_id '
+        'WHERE $where)';
+    sql.write(switch (view.filter) {
+      BookFilter.all => '',
+      BookFilter.inProgress =>
+        ' AND i.pk IN ${progress('p.is_finished = 0 AND p.position_s > 0')}',
+      BookFilter.notStarted =>
+        ' AND i.pk NOT IN ${progress('p.is_finished = 1 OR p.position_s > 0')}',
+      BookFilter.finished => ' AND i.pk IN ${progress('p.is_finished = 1')}',
+    });
+    return ('$sql', args);
+  }
+
+  Stream<int> bookCount(String libraryId, LibraryView view) {
+    final (from, args) = _select(libraryId, view);
+    return _live(
+      {db.item, db.progress},
+      () async =>
+          (await db
+                  .customSelect('SELECT COUNT(*) AS n $from', variables: args)
+                  .getSingle())
+              .read<int>('n'),
+    );
+  }
+
+  /// Books [page] * [pageSize] onwards.
+  Stream<List<Book>> bookPage(String libraryId, LibraryView view, int page) {
+    final (from, args) = _select(libraryId, view);
+    // Ranking matters once there is a real word. For one or two letters nearly
+    // everything matches, and ranking it all is slow.
+    final ranked =
+        view.search.trim().length > 2 && searchExpression(view.search) != null;
+    final order = '${ranked ? 'rank, ' : ''}${view.sort.sql}, ${view.sort.tie}';
+    return _live({db.item, db.progress}, () async {
+      final keys = await db
+          .customSelect(
+            'SELECT i.pk $from ORDER BY $order LIMIT ? OFFSET ?',
+            variables: [
+              ...args,
+              const Variable(pageSize),
+              Variable(page * pageSize),
+            ],
+          )
+          .get();
+      if (keys.isEmpty) return const [];
+      final pks = [for (final k in keys) k.read<int>('pk')];
+      final rows = await db
+          .customSelect(
+            'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
+            'i.updated_at, i.duration_s, p.position_s, p.is_finished '
+            'FROM item i LEFT JOIN progress p ON p.item_id = i.id '
+            'WHERE i.pk IN (${pks.join(', ')})',
+          )
+          .get();
+      final byPk = {for (final r in rows) r.read<int>('pk'): _book(r)};
+      return [for (final pk in pks) ?byPk[pk]];
+    });
+  }
+
+  Book _book(QueryRow r) {
+    final duration = r.read<double>('duration_s');
+    final finished = r.read<bool?>('is_finished') ?? false;
+    return Book(
+      id: r.read('id'),
+      title: r.read('title'),
+      author: r.read('author_display'),
+      hasCover: r.read('has_cover'),
+      version: r.read('updated_at'),
+      finished: finished,
+      progress: finished || duration <= 0
+          ? 0
+          : (r.read<double?>('position_s') ?? 0) / duration,
+    );
+  }
+
+  /// Genres with their number of books, most common first.
+  Future<List<(String, int)>> genres(String libraryId) async {
+    final many = (await db.select(db.library).get()).length > 1;
+    // Checking each book's library is slow, so skip it when there is only one.
+    final rows = await db
+        .customSelect(
+          'SELECT g.value, COUNT(*) AS n FROM item_facet g '
+          "${many ? 'JOIN item i ON i.id = g.item_id ' : ''}"
+          "WHERE g.kind = 'genre' ${many ? 'AND i.library_id = ? ' : ''}"
+          'GROUP BY g.value ORDER BY n DESC, g.value',
+          variables: [if (many) Variable(libraryId)],
+        )
+        .get();
+    return [for (final r in rows) (r.read<String>('value'), r.read<int>('n'))];
+  }
+
+  Stream<ItemRow?> item(String id) => _tracked(
+    (db.select(db.item)..where((i) => i.id.equals(id))).watchSingleOrNull(),
+  );
+
+  Stream<ProgressRow?> progress(String id) => _tracked(
+    (db.select(
+      db.progress,
+    )..where((p) => p.itemId.equals(id))).watchSingleOrNull(),
+  );
+
+  Stream<List<ChapterRow>> chapters(String id) => _tracked(
+    (db.select(db.chapter)
+          ..where((c) => c.itemId.equals(id))
+          ..orderBy([(c) => OrderingTerm(expression: c.chapterIndex)]))
+        .watch(),
+  );
+}
+
+final queriesProvider = Provider<LibraryQueries?>(
+  (ref) => ref.watch(sessionProvider)?.queries,
+);
+
+final librariesProvider = StreamProvider<List<LibraryRow>>(
+  (ref) => ref.watch(queriesProvider)?.libraries() ?? const Stream.empty(),
+);
+
+final libraryViewProvider = NotifierProvider<LibraryViewState, LibraryView>(
+  LibraryViewState.new,
+);
+
+class LibraryViewState extends Notifier<LibraryView> {
+  @override
+  LibraryView build() {
+    ref.watch(sessionProvider); // Start fresh for another account.
+    return const LibraryView();
+  }
+
+  void change(LibraryView Function(LibraryView) f) => state = f(state);
+  void open(String libraryId) => state = LibraryView(libraryId: libraryId);
+}
+
+final currentLibraryProvider = Provider<LibraryRow?>((ref) {
+  final all = ref.watch(librariesProvider).value ?? const [];
+  final id = ref.watch(libraryViewProvider.select((v) => v.libraryId));
+  return all.where((l) => l.id == id).firstOrNull ?? all.firstOrNull;
+});
+
+final bookCountProvider = StreamProvider<int>((ref) {
+  final library = ref.watch(currentLibraryProvider.select((l) => l?.id));
+  final queries = ref.watch(queriesProvider);
+  if (library == null || queries == null) return const Stream.empty();
+  return queries.bookCount(library, ref.watch(libraryViewProvider));
+});
+
+/// Only the pages on screen are loaded and kept up to date.
+final bookPageProvider = StreamProvider.autoDispose.family<List<Book>, int>((
+  ref,
+  page,
+) {
+  final library = ref.watch(currentLibraryProvider.select((l) => l?.id));
+  final queries = ref.watch(queriesProvider);
+  if (library == null || queries == null) return const Stream.empty();
+  return queries.bookPage(library, ref.watch(libraryViewProvider), page);
+});
+
+final genresProvider = FutureProvider.autoDispose<List<(String, int)>>((
+  ref,
+) async {
+  final library = ref.watch(currentLibraryProvider.select((l) => l?.id));
+  final queries = ref.watch(queriesProvider);
+  if (library == null || queries == null) return const [];
+  return queries.genres(library);
+});

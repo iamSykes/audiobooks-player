@@ -1,0 +1,48 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'app.dart';
+import 'core/account.dart';
+import 'core/session.dart';
+import 'core/update/windows_install.dart';
+
+Future<void> main(List<String> args) async {
+  if (args case [finishUpdateFlag, final folder]) {
+    // Started from the unpacked update: put it in place, show nothing.
+    await WindowsInstall(Directory(folder)).finish();
+    exit(0);
+  }
+  unawaited(WindowsInstall.current()?.cleanUp());
+  WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(
+    () => Stream.fromFuture(
+      rootBundle
+          .loadString('assets/fonts/Inter-OFL.txt')
+          .then((text) => LicenseEntryWithLineBreaks(['Inter'], text)),
+    ),
+  );
+  final services = Services(
+    directory: await getApplicationSupportDirectory(),
+    tokens: const SecureTokenStore(),
+  );
+  final state = await services.state.load();
+  final account = state.account;
+  final tokens = account == null
+      ? null
+      : await services.tokens.read(account.id);
+  runApp(
+    ProviderScope(
+      overrides: [
+        servicesProvider.overrideWithValue(services),
+        initialStateProvider.overrideWithValue((state: state, tokens: tokens)),
+      ],
+      child: AudiobooksApp(updateFailed: args.contains(updateFailedFlag)),
+    ),
+  );
+}

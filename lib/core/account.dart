@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as p;
+
+import 'api/abs_client.dart';
+
+@immutable
+class Account {
+  const Account({
+    required this.baseUrl,
+    required this.userId,
+    required this.username,
+    required this.serverVersion,
+  });
+
+  final Uri baseUrl;
+  final String userId;
+  final String username;
+  final String serverVersion;
+
+  /// Safe to use in file names.
+  String get id => '${baseUrl.host}_${baseUrl.port}${baseUrl.path}_$userId'
+      .replaceAll(RegExp('[^A-Za-z0-9-]'), '_');
+
+  Json toJson() => {
+    'baseUrl': '$baseUrl',
+    'userId': userId,
+    'username': username,
+    'serverVersion': serverVersion,
+  };
+
+  static Account fromJson(Json j) => Account(
+    baseUrl: Uri.parse(j['baseUrl'] as String),
+    userId: j['userId'] as String,
+    username: j['username'] as String,
+    serverVersion: j['serverVersion'] as String,
+  );
+}
+
+/// The signed-in account and app preferences. Holds no secrets.
+class AppState {
+  const AppState({this.account, this.theme = 'system'});
+  final Account? account;
+  final String theme;
+}
+
+class AppStateStore {
+  AppStateStore(this.directory);
+  final Directory directory;
+  File get _file => File(p.join(directory.path, 'app.json'));
+
+  Future<AppState> load() async {
+    try {
+      final j = jsonDecode(await _file.readAsString()) as Json;
+      return AppState(
+        account: j['account'] == null
+            ? null
+            : Account.fromJson(j['account'] as Json),
+        theme: j['theme'] as String? ?? 'system',
+      );
+    } on FileSystemException catch (_) {
+      return const AppState();
+    } catch (_) {
+      // A damaged file means signing in again, not an app that cannot start.
+      return const AppState();
+    }
+  }
+
+  Future<void> save(AppState s) async {
+    await directory.create(recursive: true);
+    // Write beside it, then swap, so a crash cannot leave half a file.
+    final temp = File('${_file.path}.tmp');
+    await temp.writeAsString(
+      jsonEncode({'account': s.account?.toJson(), 'theme': s.theme}),
+      flush: true,
+    );
+    await temp.rename(_file.path);
+  }
+}
+
+abstract interface class TokenStore {
+  Future<Tokens?> read(String accountId);
+  Future<void> write(String accountId, Tokens tokens);
+  Future<void> delete(String accountId);
+}
+
+/// Keeps tokens in the operating system's protected storage.
+class SecureTokenStore implements TokenStore {
+  const SecureTokenStore([this._storage = const FlutterSecureStorage()]);
+  final FlutterSecureStorage _storage;
+  String _key(String id) => 'tokens_$id';
+
+  @override
+  Future<Tokens?> read(String accountId) async {
+    try {
+      final text = await _storage.read(key: _key(accountId));
+      return text == null ? null : Tokens.fromJson(jsonDecode(text) as Json);
+    } catch (_) {
+      // Unreadable, for example after restoring a backup: sign in again.
+      return null;
+    }
+  }
+
+  @override
+  Future<void> write(String accountId, Tokens tokens) =>
+      _storage.write(key: _key(accountId), value: jsonEncode(tokens.toJson()));
+
+  @override
+  Future<void> delete(String accountId) =>
+      _storage.delete(key: _key(accountId));
+}

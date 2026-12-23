@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:audiobooks/app.dart';
+import 'package:audiobooks/core/account.dart';
+import 'package:audiobooks/core/api/abs_client.dart';
+import 'package:audiobooks/core/db/database.dart';
+import 'package:audiobooks/core/session.dart';
+import 'package:audiobooks/core/update/updater.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/fake_abs.dart';
+import 'support/fake_engine.dart';
+import 'support/sample_library.dart';
+
+class MemoryTokens implements TokenStore {
+  final values = <String, Tokens>{};
+  @override
+  Future<Tokens?> read(String id) async => values[id];
+  @override
+  Future<void> write(String id, Tokens t) async => values[id] = t;
+  @override
+  Future<void> delete(String id) async => values.remove(id);
+}
+
+/// Set SCREENSHOTS to a folder to save pictures of each screen there.
+final _pictures = Platform.environment['SCREENSHOTS'];
+
+void main() {
+  late FakeAbs server;
+  late Directory folder;
+  late MemoryTokens tokens;
+  UpdatePlatform? updates;
+  late FakeEngine engine;
+  final boundary = GlobalKey();
+
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    HttpOverrides.global = null; // Allow real requests to the fake server.
+    final manifest =
+        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+    for (final Map<String, dynamic> family in manifest.cast()) {
+      final loader = FontLoader(family['family'] as String);
+      for (final Map<String, dynamic> f in (family['fonts'] as List).cast()) {
+        loader.addFont(rootBundle.load(f['asset'] as String));
+      }
+      await loader.load();
+    }
+  });
+
+  Future<void> settle(WidgetTester tester, {Finder? until}) async {
+    for (var i = 0; i < 200; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (until == null ? i >= 10 : until.evaluate().isNotEmpty) break;
+    }
+    if (until != null) expect(until, findsWidgets);
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Future<void> picture(WidgetTester tester, String name) async {
+    if (_pictures == null) return;
+    await settle(tester);
+    // Decoded images only appear on a later frame.
+    await tester.runAsync(() async {
+      for (final e in find.byType(Image).evaluate()) {
+        await precacheImage((e.widget as Image).image, e);
+      }
+    });
+    await tester.pump();
+    await tester.runAsync(() async {
+      final box =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await box.toImage();
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      await File('$_pictures/$name.png')
+          .writeAsBytes(png!.buffer.asUint8List());
+    });
+  }
+
+  Future<void> open(
+    WidgetTester tester,
+    Size size, {
+    AppState state = const AppState(),
+    Tokens? saved,
+  }) async {
+    tester.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          servicesProvider.overrideWithValue(
+            Services(
+              directory: folder,
+              tokens: tokens,
+              createEngine: () => engine,
+              // A background isolate cannot be used in widget tests.
+              openDatabase: (_) => AppDatabase.memory(),
+            ),
+          ),
+          initialStateProvider.overrideWithValue((state: state, tokens: saved)),
+          updatePlatformProvider.overrideWithValue(updates),
+        ],
+        child: RepaintBoundary(key: boundary, child: const AudiobooksApp()),
+      ),
+    );
+    await tester.pump();
+  }
+
+  ProviderContainer container(WidgetTester tester) =>
+      ProviderScope.containerOf(tester.element(find.byType(AudiobooksApp)));
+
+  /// Drift and the socket hold timers, so shut the session down properly.
+  Future<void> close(WidgetTester tester) async {
+    final session = container(tester).read(sessionProvider);
+    await tester.pumpWidget(const SizedBox());
+    var done = session == null;
+    session?.dispose().whenComplete(() => done = true);
+    for (var i = 0; i < 100 && !done; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(done, isTrue, reason: 'the session should shut down');
+    await tester.pump(const Duration(seconds: 5));
+  }
+
+  void appTest(
+    String name,
+    Future<void> Function(WidgetTester) body, {
+    TargetPlatform platform = TargetPlatform.windows,
+  }) => testWidgets(name, variant: TargetPlatformVariant.only(platform), (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      server = await FakeAbs.start();
+      fillSampleLibrary(server);
+      folder = await Directory.systemTemp.createTemp('audiobooks_test');
+    });
+    tokens = MemoryTokens();
+    engine = FakeEngine();
+    await body(tester);
+    await close(tester);
+    await tester.runAsync(() async {
+      await server.stop();
+      await folder.delete(recursive: true);
+    });
+  });
+
+  Future<void> signIn(WidgetTester tester) async {
+    await tester.enterText(
+      find.byKey(const Key('address')),
+      server.url.authority,
+    );
+    await tester.tap(find.text('Continue'));
+    await settle(tester, until: find.byKey(const Key('username')));
+    await tester.enterText(find.byKey(const Key('username')), FakeAbs.username);
+    await tester.enterText(find.byKey(const Key('password')), FakeAbs.password);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(tester, until: find.text('Dune'));
+  }
+
+  appTest('sign in, browse, search, open a book and sign out', (tester) async {
+    await open(tester, const Size(1280, 800));
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    expect(find.text('Enter your server address.'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('address')),
+      server.url.authority,
+    );
+    await tester.tap(find.text('Continue'));
+    await settle(tester, until: find.byKey(const Key('username')));
+    expect(find.textContaining('not encrypted'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('username')), 'test');
+    await tester.enterText(find.byKey(const Key('password')), 'wrong');
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(tester, until: find.text('Wrong username or password.'));
+    await picture(tester, 'desktop-sign-in');
+
+    await tester.enterText(find.byKey(const Key('password')), FakeAbs.password);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await settle(tester, until: find.text('Dune'));
+    expect(tokens.values, hasLength(1));
+    final saved = File('${folder.path}/app.json').readAsStringSync();
+    expect(saved, isNot(contains('access-')));
+    expect(saved, isNot(contains(FakeAbs.password)));
+    await settle(tester, until: find.byType(Image));
+    await picture(tester, 'desktop-library');
+
+    await tester.enterText(find.byKey(const Key('search')), 'herb');
+    await settle(tester);
+    expect(find.text('Dune'), findsOneWidget);
+    expect(find.text('The Hobbit'), findsNothing);
+    await tester.enterText(find.byKey(const Key('search')), 'qqq');
+    await settle(tester, until: find.textContaining('Nothing found'));
+    await tester.tap(find.text('Genre'));
+    await settle(tester, until: find.text('Science Fiction'));
+    await picture(tester, 'desktop-genres');
+    await tester.enterText(find.byKey(const Key('genreSearch')), 'fan');
+    await tester.pump();
+    expect(find.text('Science Fiction'), findsNothing);
+    await tester.tap(find.text('Fantasy'));
+    await settle(tester);
+    await tester.tap(find.text('Fantasy'));
+    await settle(tester, until: find.text('All genres'));
+    await tester.tap(find.text('All genres'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Clear search'));
+    await settle(tester, until: find.text('Dune'));
+
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.textContaining('chapters'));
+    await picture(tester, 'desktop-book');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+
+    await tester.tap(find.bySemanticsLabel('Settings').first);
+    await settle(tester, until: find.text('Connected'));
+    await picture(tester, 'desktop-settings');
+    await tester.ensureVisible(find.text('Sign out'));
+    await tester.pump();
+    await tester.tap(find.text('Sign out'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(tester, until: find.text('Connect to your library'));
+    expect(tokens.values, isEmpty);
+    expect(server.count('POST /logout'), 1);
+  });
+
+  appTest('offers an update from the chosen folder', (tester) async {
+    File? installed;
+    updates = UpdatePlatform(
+      name: 'windows',
+      build: 4,
+      install: (f) async => installed = f,
+      defaultSource: () async => '${folder.path}/dist',
+    );
+    addTearDown(() => updates = null);
+    Future<void> publish(int build) async {
+      final dist = await Directory('${folder.path}/dist').create();
+      await File('${dist.path}/a.zip').writeAsString('new');
+      await File('${dist.path}/latest.json').writeAsString(
+        jsonEncode({
+          'windows': {
+            'version': '0.2.0',
+            'build': build,
+            'file': 'a.zip',
+            'sha256': '${sha256.convert(utf8.encode('new'))}',
+            'size': 3,
+          },
+        }),
+      );
+    }
+
+    await tester.runAsync(() => publish(4));
+    await open(tester, const Size(1280, 1100));
+    await signIn(tester);
+    await tester.tap(find.bySemanticsLabel('Settings').first);
+    await settle(tester, until: find.text('You have the latest version.'));
+    await tester.runAsync(() => publish(5));
+    await tester.tap(find.text('Check for updates'));
+    await settle(
+      tester,
+      until: find.textContaining('0.2.0 (build 5) is ready'),
+    );
+    await picture(tester, 'desktop-update');
+    await tester.tap(find.text('Update and restart'));
+    for (var i = 0; i < 10 && installed == null; i++) {
+      await settle(tester);
+    }
+    expect(installed, isNotNull);
+  });
+
+  appTest('phone layout, dark, with large text', (tester) async {
+    await open(
+      tester,
+      const Size(400, 860),
+      state: const AppState(theme: 'dark'),
+    );
+    await signIn(tester);
+    await picture(tester, 'phone-library-dark');
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.textContaining('chapters'));
+    await picture(tester, 'phone-book-dark');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    // Any overflow is reported as a test failure.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await settle(tester);
+    await picture(tester, 'phone-library-large-text');
+  }, platform: TargetPlatform.android);
+
+  appTest('plays a book, with mouse and keyboard', (tester) async {
+    server.audio['dune'] = [(File('one.mp3'), 40000), (File('b.mp3'), 35600)];
+    await open(tester, const Size(1280, 800));
+    await signIn(tester);
+    final player = container(tester).read(sessionProvider)!.player;
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.text('Resume'));
+    await tester.tap(find.text('Resume'));
+    await settle(tester, until: find.text('Pause'));
+    await settle(tester);
+    expect(engine.playing, isTrue);
+    expect(engine.place, (0, 21000.0));
+    await picture(tester, 'desktop-book-playing');
+
+    await tester.tap(find.bySemanticsLabel('Open player, Dune'));
+    await settle(tester, until: find.byTooltip('Close player'));
+    await picture(tester, 'desktop-player');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await settle(tester);
+    expect(player.position.value, 21060);
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+    await settle(tester);
+    expect(player.speed, 1.05);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await settle(tester);
+    expect(player.playing, isFalse);
+    expect(server.progressOf('dune')!['currentTime'], 21060);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(tester);
+    await tester.tap(find.text('Bookmarks'));
+    await settle(tester, until: find.textContaining('5:51:00'));
+    expect(server.bookmarks.single['time'], 21060);
+    await tester.tap(find.text('Chapters'));
+    await settle(tester, until: find.text('Chapter 13'));
+    await tester.tap(find.text('Chapter 13').last);
+    await settle(tester, until: find.textContaining('Back to'));
+    expect(player.chapter, 12);
+    await tester.tap(find.textContaining('Back to'));
+    await settle(tester);
+    expect(player.position.value, 21060);
+
+    await tester.tap(find.byTooltip('Speed').first);
+    await settle(tester, until: find.text('Done'));
+    await picture(tester, 'desktop-speed');
+    await tester.tap(find.text('1.5x'));
+    await tester.tap(find.text('Done'));
+    await settle(tester);
+    expect(player.speed, 1.5);
+
+    // Someone listened further elsewhere, and later than here.
+    server.offline = true;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await settle(tester);
+    server
+      ..progressOf('dune')!
+          .addAll({'currentTime': 30000.0, 'lastUpdate': server.now + 600000})
+      ..offline = false;
+    unawaited(container(tester).read(sessionProvider)!.progress.push());
+    await settle(tester, until: find.textContaining('You were at 5:51:30'));
+    expect(player.position.value, 30000);
+    await picture(tester, 'desktop-other-device');
+    await tester.tap(find.text('Go back').first);
+    await settle(tester);
+    expect(player.position.value, 21090);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.byTooltip('Close player'), findsNothing);
+    // Typing a space in the search field must not start playback.
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('search')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await settle(tester);
+    expect(player.playing, isFalse);
+    await picture(tester, 'desktop-library-player');
+  });
+
+  appTest('player on a phone, with large text', (tester) async {
+    server.audio['dune'] = [(File('one.mp3'), 75600)];
+    await open(tester, const Size(400, 860));
+    await signIn(tester);
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.text('Resume'));
+    await tester.tap(find.text('Resume'));
+    await settle(tester, until: find.text('Pause'));
+    await picture(tester, 'phone-book-playing');
+    await tester.tap(find.bySemanticsLabel('Open player, Dune'));
+    await settle(tester, until: find.byTooltip('Close player'));
+    await picture(tester, 'phone-player');
+    await tester.tap(find.byTooltip('Chapters and bookmarks'));
+    await settle(tester, until: find.text('Chapter 12'));
+    await picture(tester, 'phone-chapters');
+    await tester.tapAt(const Offset(200, 40));
+    await settle(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await settle(tester);
+    await picture(tester, 'phone-player-large-text');
+  }, platform: TargetPlatform.android);
+
+  appTest('asks to sign in again when the saved sign-in is lost', (
+    tester,
+  ) async {
+    final account = Account(
+      baseUrl: server.url,
+      userId: 'user1',
+      username: 'test',
+      serverVersion: '3.0.1',
+    );
+    await open(
+      tester,
+      const Size(1280, 800),
+      state: AppState(account: account),
+    );
+    await settle(tester, until: find.textContaining('sign in again'));
+    await tester.tap(find.widgetWithText(TextButton, 'Sign in'));
+    await settle(tester, until: find.byKey(const Key('address')));
+    await signIn(tester);
+    expect(find.textContaining('sign in again'), findsNothing);
+  });
+}

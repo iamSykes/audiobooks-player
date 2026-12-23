@@ -1,0 +1,217 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+
+import '../features/library/library_queries.dart';
+import '../sync/library_store.dart';
+import '../sync/library_sync.dart';
+import '../playback/audio_engine.dart';
+import '../playback/book_player.dart';
+import '../sync/live_updates.dart';
+import '../sync/progress_store.dart';
+import '../sync/progress_sync.dart';
+import 'account.dart';
+import 'api/abs_client.dart';
+import 'api/server_probe.dart';
+import 'covers.dart';
+import 'db/database.dart';
+
+/// Everything that belongs to one signed-in account.
+class Session {
+  Session({
+    required this.account,
+    required this.client,
+    required this.db,
+    required this.covers,
+    required this.signInExpired,
+    AudioEngine Function() createEngine = createAudioEngine,
+  }) : queries = LibraryQueries(db),
+       sync = LibrarySync(client, LibraryStore(db)) {
+    progress = ProgressSync(client, ProgressStore(db));
+    player = BookPlayer(
+      db: db,
+      client: client,
+      sync: progress,
+      ensureDetails: sync.ensureDetails,
+      createEngine: createEngine,
+    );
+    live = LiveUpdates(
+      client,
+      sync,
+      // Anything saved while offline can go out now.
+      onConnected: () => unawaited(progress.push()),
+    );
+  }
+
+  final Account account;
+  final AbsClient client;
+  final AppDatabase db;
+  final CoverStore covers;
+  final LibraryQueries queries;
+  final LibrarySync sync;
+  late final LiveUpdates live;
+  late final ProgressSync progress;
+  late final BookPlayer player;
+
+  /// True when the server no longer accepts the saved sign-in. The cached
+  /// library stays usable.
+  final ValueNotifier<bool> signInExpired;
+
+  void start() {
+    unawaited(player.restore());
+    if (signInExpired.value) return;
+    unawaited(progress.push());
+    unawaited(sync.syncAll());
+    live.start();
+  }
+
+  /// Saves the position and tries to send it, but does not wait long.
+  Future<void> beforeExit() async {
+    await player.pause();
+    await progress.push().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => false,
+    );
+  }
+
+  Future<void> dispose() async {
+    live.dispose();
+    await player.shutDown();
+    final stopped = progress.dispose();
+    sync.dispose();
+    await covers.close();
+    client.close();
+    await stopped;
+    await queries.close();
+    await db.close();
+  }
+}
+
+/// What the app needs from the outside world. Replaced in tests.
+class Services {
+  const Services({
+    required this.directory,
+    required this.tokens,
+    this.openDatabase = AppDatabase.file,
+    this.autoStart = true,
+    this.createEngine = createAudioEngine,
+  });
+
+  final Directory directory;
+  final TokenStore tokens;
+  final AppDatabase Function(File) openDatabase;
+  final bool autoStart;
+  final AudioEngine Function() createEngine;
+
+  AppStateStore get state => AppStateStore(directory);
+}
+
+final servicesProvider = Provider<Services>(
+  (_) => throw UnimplementedError('set in main'),
+);
+
+/// The state read from disk before the first frame.
+final initialStateProvider = Provider<({AppState state, Tokens? tokens})>(
+  (_) => (state: const AppState(), tokens: null),
+);
+
+final themeProvider = NotifierProvider<ThemeSetting, String>(ThemeSetting.new);
+
+class ThemeSetting extends Notifier<String> {
+  @override
+  String build() => ref.read(initialStateProvider).state.theme;
+
+  Future<void> set(String value) async {
+    state = value;
+    await ref
+        .read(servicesProvider)
+        .state
+        .save(
+          AppState(account: ref.read(sessionProvider)?.account, theme: value),
+        );
+  }
+}
+
+final sessionProvider = NotifierProvider<SessionController, Session?>(
+  SessionController.new,
+);
+
+class SessionController extends Notifier<Session?> {
+  @override
+  Session? build() {
+    final initial = ref.read(initialStateProvider);
+    final account = initial.state.account;
+    return account == null ? null : _open(account, initial.tokens);
+  }
+
+  Session _open(Account account, Tokens? tokens) {
+    final services = ref.read(servicesProvider);
+    final folder = Directory(p.join(services.directory.path, account.id))
+      ..createSync(recursive: true);
+    final expired = ValueNotifier(tokens == null);
+    final session = Session(
+      account: account,
+      signInExpired: expired,
+      createEngine: services.createEngine,
+      db: services.openDatabase(File(p.join(folder.path, 'library.sqlite'))),
+      covers: CoverStore(
+        account.baseUrl,
+        Directory(p.join(folder.path, 'covers')),
+      ),
+      client: AbsClient(
+        baseUrl: account.baseUrl,
+        tokens: tokens ?? const Tokens(access: ''),
+        saveTokens: (t) => services.tokens.write(account.id, t),
+        onSignInExpired: () => expired.value = true,
+      ),
+    );
+    if (services.autoStart) session.start();
+    return session;
+  }
+
+  Future<void> signedIn(ServerInfo server, SignInResult result) async {
+    final services = ref.read(servicesProvider);
+    final account = Account(
+      baseUrl: server.baseUrl,
+      userId: result.user['id'] as String,
+      username: result.user['username'] as String,
+      serverVersion: server.version,
+    );
+    await services.tokens.write(account.id, result.tokens);
+    await services.state.save(
+      AppState(account: account, theme: ref.read(themeProvider)),
+    );
+    // Close first: the same account reopens the same database file.
+    await _close();
+    state = _open(account, result.tokens);
+  }
+
+  /// Ends the session here and on the server. The cached library stays on
+  /// disk, so signing back in is quick.
+  Future<void> signOut() async {
+    final session = state;
+    if (session == null) return;
+    final services = ref.read(servicesProvider);
+    // What was listened to belongs on the server before the sign-in ends.
+    await session.beforeExit();
+    await session.client.signOut().timeout(
+      const Duration(seconds: 4),
+      onTimeout: () {},
+    );
+    await services.tokens.delete(session.account.id);
+    await services.state.save(AppState(theme: ref.read(themeProvider)));
+    await _close();
+  }
+
+  Future<void> _close() async {
+    final old = state;
+    if (old == null) return;
+    state = null;
+    // Let screens let go of the old session before it is torn down.
+    await Future<void>.delayed(Duration.zero);
+    await old.dispose();
+  }
+}

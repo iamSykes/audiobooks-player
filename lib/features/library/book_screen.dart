@@ -1,0 +1,332 @@
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/api/api_exception.dart';
+import '../../core/db/database.dart';
+import '../../core/html_text.dart';
+import '../../core/session.dart';
+import '../../playback/book_player.dart';
+import '../../design/theme.dart';
+import '../../design/widgets.dart';
+import '../player/mini_player.dart';
+import 'cover.dart';
+import 'library_queries.dart';
+
+final _itemProvider = StreamProvider.autoDispose.family<ItemRow?, String>(
+  (ref, id) => ref.watch(queriesProvider)?.item(id) ?? const Stream.empty(),
+);
+final _progressProvider = StreamProvider.autoDispose
+    .family<ProgressRow?, String>(
+      (ref, id) =>
+          ref.watch(queriesProvider)?.progress(id) ?? const Stream.empty(),
+    );
+final _chaptersProvider = StreamProvider.autoDispose
+    .family<List<ChapterRow>, String>(
+      (ref, id) =>
+          ref.watch(queriesProvider)?.chapters(id) ?? const Stream.empty(),
+    );
+
+/// Fetches chapters the first time a book is opened. False without them.
+final _detailsProvider = FutureProvider.autoDispose.family<bool, String>((
+  ref,
+  id,
+) async {
+  try {
+    await ref.watch(sessionProvider)?.sync.ensureDetails(id);
+    return true;
+  } on ApiException catch (_) {
+    return false;
+  }
+}, retry: (_, _) => null);
+
+class BookScreen extends ConsumerWidget {
+  const BookScreen({required this.itemId, super.key});
+  final String itemId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(_itemProvider(itemId));
+    final item = async.value;
+    final chapters = ref.watch(_chaptersProvider(itemId)).value ?? const [];
+    final details = ref.watch(_detailsProvider(itemId));
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    return Scaffold(
+      bottomNavigationBar: const MiniPlayer(),
+      body: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(Space.s2),
+                  child: IconButton(
+                    tooltip: 'Back',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Symbols.arrow_back_rounded),
+                  ),
+                ),
+              ),
+            ),
+            if (item == null)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: async.isLoading
+                    ? const SizedBox.shrink()
+                    : const EmptyState('This book is no longer available.'),
+              )
+            else ...[
+              _centered(
+                SliverToBoxAdapter(
+                  child: _About(
+                    item,
+                    ref.watch(_progressProvider(itemId)).value,
+                    wide: wide,
+                  ),
+                ),
+              ),
+              if (chapters.isEmpty && !(details.value ?? false))
+                _centered(
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: Space.s8),
+                      child: Text(
+                        details.isLoading
+                            ? 'Loading chapters…'
+                            : 'Chapters will load when the server can be '
+                                  'reached.',
+                        style: context.type.callout.copyWith(
+                          color: context.colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (chapters.isNotEmpty) ...[
+                _centered(
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        top: Space.s8,
+                        bottom: Space.s2,
+                      ),
+                      child: Text(
+                        chapters.length == 1
+                            ? '1 chapter'
+                            : '${chapters.length} chapters',
+                        style: context.type.title2,
+                      ),
+                    ),
+                  ),
+                ),
+                _centered(
+                  SliverList.separated(
+                    itemCount: chapters.length,
+                    separatorBuilder: (context, _) =>
+                        Divider(height: 1, color: context.colors.separator),
+                    itemBuilder: (context, i) => _Chapter(
+                      chapters[i],
+                      onPressed: () => ref
+                          .read(playerProvider)
+                          ?.open(itemId, at: chapters[i].startS),
+                    ),
+                  ),
+                ),
+              ],
+              const SliverPadding(padding: EdgeInsets.only(bottom: Space.s12)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// At most 960 wide, in the middle of wide windows.
+  Widget _centered(Widget sliver) => SliverLayoutBuilder(
+    builder: (context, box) => SliverPadding(
+      padding: EdgeInsets.symmetric(
+        horizontal: math.max(Space.s5, (box.crossAxisExtent - 960) / 2),
+      ),
+      sliver: sliver,
+    ),
+  );
+}
+
+class _About extends ConsumerWidget {
+  const _About(this.item, this.progress, {required this.wide});
+  final ItemRow item;
+  final ProgressRow? progress;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cover = SizedBox(
+      width: wide ? 280 : 240,
+      child: Cover(
+        itemId: item.id,
+        version: item.updatedAt,
+        hasCover: item.hasCover,
+        radius: Corner.coverHero,
+      ),
+    );
+    final details = _details(context, ref.watch(playerProvider));
+    return wide
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              cover,
+              const SizedBox(width: Space.s8),
+              Expanded(child: details),
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(child: cover),
+              const SizedBox(height: Space.s6),
+              details,
+            ],
+          );
+  }
+
+  Widget _details(BuildContext context, BookPlayer? player) {
+    final quiet = context.type.callout.copyWith(
+      color: context.colors.textSecondary,
+    );
+    final p = progress;
+    final percent = p == null || item.durationS <= 0
+        ? 0.0
+        : p.positionS / item.durationS;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(item.title, style: context.type.title1),
+        if (item.subtitle != null) Text(item.subtitle!, style: quiet),
+        const SizedBox(height: Space.s2),
+        if (item.authorDisplay != null)
+          Text(item.authorDisplay!, style: context.type.headline),
+        const SizedBox(height: Space.s1),
+        if (item.narratorDisplay != null)
+          Text('Read by ${item.narratorDisplay}', style: quiet),
+        if (item.seriesDisplay != null) Text(item.seriesDisplay!, style: quiet),
+        Text(
+          [
+            formatDuration(item.durationS),
+            if (item.publishedYear != null) '${item.publishedYear}',
+            ?item.publisher,
+          ].join(' · '),
+          style: quiet,
+        ),
+        if (p != null && p.isFinished)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.s4),
+            child: Text(
+              'Finished',
+              style: context.type.headline.copyWith(
+                color: context.colors.success,
+              ),
+            ),
+          )
+        else if (percent > 0) ...[
+          const SizedBox(height: Space.s4),
+          ThinProgress(percent),
+          const SizedBox(height: Space.s1),
+          Text(
+            '${formatDuration(item.durationS - p!.positionS)} left',
+            style: context.type.caption.copyWith(
+              color: context.colors.textSecondary,
+            ),
+          ),
+        ],
+        if (player != null) ...[
+          const SizedBox(height: Space.s5),
+          _Actions(item, progress, player),
+        ],
+        if (item.description != null) ...[
+          const SizedBox(height: Space.s5),
+          SelectableText(
+            htmlToText(item.description!),
+            style: context.type.body,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Actions extends StatelessWidget {
+  const _Actions(this.item, this.progress, this.player);
+  final ItemRow item;
+  final ProgressRow? progress;
+  final BookPlayer player;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: player,
+    builder: (context, _) {
+      final here = player.book?.item.id == item.id;
+      final playing = here && player.playing;
+      final finished = progress?.isFinished ?? false;
+      final started = !finished && (progress?.positionS ?? 0) > 0;
+      return Wrap(
+        spacing: Space.s2,
+        runSpacing: Space.s2,
+        children: [
+          FilledButton.icon(
+            onPressed: () => playing ? player.pause() : player.open(item.id),
+            icon: Icon(
+              playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+              fill: 1,
+            ),
+            label: Text(
+              playing
+                  ? 'Pause'
+                  : started
+                  ? 'Resume'
+                  : finished
+                  ? 'Play again'
+                  : 'Play',
+            ),
+          ),
+          TextButton(
+            onPressed: () => player.setFinished(item.id, finished: !finished),
+            child: Text(finished ? 'Mark as not finished' : 'Mark as finished'),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _Chapter extends StatelessWidget {
+  const _Chapter(this.chapter, {required this.onPressed});
+  final ChapterRow chapter;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+    onPressed: onPressed,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: Space.s3,
+        horizontal: Space.s2,
+      ),
+      child: Row(
+        children: [
+          Expanded(child: Text(chapter.title, style: context.type.body)),
+          const SizedBox(width: Space.s4),
+          Text(
+            formatDuration(chapter.endS - chapter.startS),
+            style: context.type.caption.copyWith(
+              color: context.colors.textSecondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
