@@ -43,9 +43,9 @@ Versions are the latest on pub.dev today.
 | Audio on Android | `just_audio` 0.10.6 | Uses the platform player |
 | Audio on Windows | `media_kit` 1.2.6 | `just_audio` has no Windows player of its own |
 | Lock screen, Android Auto | `audio_service` 0.18.19 | Does not cover Windows |
-| Windows media keys | `smtc_windows` 1.1.0 | |
+| Windows media keys | Own code in `windows/runner/media_controls.cpp` | Uses the Windows interface directly |
 | Calls and navigation prompts | `audio_session` 0.2.4 | |
-| Downloads | `background_downloader` 9.8.1 | Continues in the background |
+| Downloads | Own code in `lib/downloads/` | Android will also need a background service |
 | Tokens | `flutter_secure_storage` 11.2.0 | Android Keystore and Windows secure storage |
 | Routing | `go_router` 18.2.1 | |
 

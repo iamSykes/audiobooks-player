@@ -440,6 +440,16 @@ class LibraryStore {
     Json user, {
     required int askedAt,
   }) => db.transaction(() async {
+    if (user['permissions'] case final Json allowed) {
+      await db
+          .into(db.kv)
+          .insertOnConflictUpdate(
+            KvCompanion.insert(
+              key: 'can_download',
+              value: allowed['download'] == false ? '0' : '1',
+            ),
+          );
+    }
     final seen = <String>[];
     for (final p in _maps(user['mediaProgress'])) {
       final id = await _saveProgress(p, newerThan: askedAt);

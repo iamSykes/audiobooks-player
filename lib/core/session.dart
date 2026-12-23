@@ -5,11 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../downloads/download_manager.dart';
 import '../features/library/library_queries.dart';
 import '../sync/library_store.dart';
 import '../sync/library_sync.dart';
 import '../playback/audio_engine.dart';
 import '../playback/book_player.dart';
+import '../playback/media_controls.dart';
 import '../sync/live_updates.dart';
 import '../sync/progress_store.dart';
 import '../sync/progress_sync.dart';
@@ -27,23 +29,48 @@ class Session {
     required this.db,
     required this.covers,
     required this.signInExpired,
+    required Directory downloadFolder,
     AudioEngine Function() createEngine = createAudioEngine,
   }) : queries = LibraryQueries(db),
        sync = LibrarySync(client, LibraryStore(db)) {
-    progress = ProgressSync(client, ProgressStore(db));
+    progress = ProgressSync(
+      client,
+      ProgressStore(db),
+      onSent: () => unawaited(_deleteFinished()),
+    );
+    downloads = DownloadManager(
+      db: db,
+      client: client,
+      ensureDetails: sync.ensureDetails,
+      folder: downloadFolder,
+      fetchCover: (item) => covers.get(item.id, item.updatedAt),
+      releaseFiles: (id) => player.releaseFiles(id),
+    );
     player = BookPlayer(
       db: db,
       client: client,
       sync: progress,
       ensureDetails: sync.ensureDetails,
       createEngine: createEngine,
+      localBook: downloads.local,
+      isOnline: () => !offline.value,
     );
+    if (Platform.isWindows) {
+      _media = MediaControls(
+        player,
+        (item) => covers.get(item.id, item.updatedAt),
+      );
+    }
     live = LiveUpdates(
       client,
       sync,
       // Anything saved while offline can go out now.
-      onConnected: () => unawaited(progress.push()),
+      onConnected: () {
+        unawaited(progress.push());
+        downloads.retryNow();
+      },
     );
+    live.connected.addListener(_connectionChanged);
   }
 
   final Account account;
@@ -55,6 +82,13 @@ class Session {
   late final LiveUpdates live;
   late final ProgressSync progress;
   late final BookPlayer player;
+  late final DownloadManager downloads;
+  MediaControls? _media;
+
+  /// True once there has been no connection for a few seconds, so a short gap
+  /// does not make the screen flicker.
+  final offline = ValueNotifier(false);
+  Timer? _offlineSoon;
 
   /// True when the server no longer accepts the saved sign-in. The cached
   /// library stays usable.
@@ -62,10 +96,31 @@ class Session {
 
   void start() {
     unawaited(player.restore());
+    unawaited(downloads.start());
+    _connectionChanged();
     if (signInExpired.value) return;
     unawaited(progress.push());
     unawaited(sync.syncAll());
     live.start();
+  }
+
+  void _connectionChanged() {
+    _offlineSoon?.cancel();
+    if (live.connected.value) {
+      offline.value = false;
+    } else {
+      _offlineSoon = Timer(
+        const Duration(seconds: 5),
+        () => offline.value = true,
+      );
+    }
+  }
+
+  static const deleteFinishedKey = 'delete_finished';
+
+  Future<void> _deleteFinished() async {
+    if (await progress.store.setting(deleteFinishedKey) != '1') return;
+    await downloads.deleteFinished(except: player.book?.item.id);
   }
 
   /// Saves the position and tries to send it, but does not wait long.
@@ -78,7 +133,11 @@ class Session {
   }
 
   Future<void> dispose() async {
+    _offlineSoon?.cancel();
+    live.connected.removeListener(_connectionChanged);
+    _media?.dispose();
     live.dispose();
+    await downloads.dispose();
     await player.shutDown();
     final stopped = progress.dispose();
     sync.dispose();
@@ -155,6 +214,7 @@ class SessionController extends Notifier<Session?> {
     final session = Session(
       account: account,
       signInExpired: expired,
+      downloadFolder: Directory(p.join(folder.path, 'downloads')),
       createEngine: services.createEngine,
       db: services.openDatabase(File(p.join(folder.path, 'library.sqlite'))),
       covers: CoverStore(

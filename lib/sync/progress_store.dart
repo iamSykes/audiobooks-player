@@ -22,12 +22,16 @@ class Listening {
     required this.duration,
     required this.startPosition,
     required this.startedAt,
+    this.local = false,
   }) : id = const Uuid().v4();
 
   final String id, itemId, mediaId, title;
   final String? author;
   final double duration, startPosition;
   final int startedAt;
+
+  /// Played from a download.
+  final bool local;
 
   /// Real seconds spent listening, whatever the speed.
   double listened = 0;
@@ -127,7 +131,8 @@ class ProgressStore {
         startPositionS: Value(listening.startPosition),
         positionS: Value(position),
         listenedS: Value(listening.listened),
-        playMethod: const Value(0),
+        // As the server numbers them: direct play, and local.
+        playMethod: Value(listening.local ? 3 : 0),
         startedAt: Value(listening.startedAt),
         updatedAt: Value(at),
       );

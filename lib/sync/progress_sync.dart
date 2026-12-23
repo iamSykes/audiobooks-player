@@ -20,10 +20,14 @@ import 'progress_store.dart';
 /// compares both sides with the last state they agreed on, so the position
 /// that loses can still be offered to the listener.
 class ProgressSync {
-  ProgressSync(this._client, this.store) : _library = LibraryStore(store.db);
+  ProgressSync(this._client, this.store, {this.onSent})
+    : _library = LibraryStore(store.db);
 
   final AbsClient _client;
   final ProgressStore store;
+
+  /// Runs whenever the server has everything.
+  final void Function()? onSent;
   final LibraryStore _library;
 
   /// Changes made this close together are the same listening, seen twice.
@@ -105,6 +109,7 @@ class ProgressSync {
         ok = false;
       }
     } while (_again && ok);
+    if (ok && !_disposed) onSent?.call();
     if (!ok && !_disposed) {
       final wait = math.min(300, 5 << math.min(_failures++, 6));
       _retry = Timer(Duration(seconds: wait), () => unawaited(push()));

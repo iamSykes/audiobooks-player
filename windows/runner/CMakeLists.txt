@@ -16,6 +16,14 @@ add_executable(${BINARY_NAME} WIN32
   "runner.exe.manifest"
 )
 
+# The media overlay uses C++/WinRT, which needs exceptions and coroutines, so it
+# is built apart from the rest.
+add_library(media_controls STATIC "media_controls.cpp")
+target_compile_features(media_controls PUBLIC cxx_std_17)
+target_compile_options(media_controls PRIVATE /W4 /EHsc /std:c++20)
+target_compile_definitions(media_controls PRIVATE "NOMINMAX")
+target_link_libraries(media_controls PUBLIC "windowsapp.lib")
+
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
@@ -33,7 +41,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" media_controls)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

@@ -11,6 +11,7 @@ import '../../core/session.dart';
 import '../../playback/book_player.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../downloads/download_button.dart';
 import '../player/mini_player.dart';
 import 'cover.dart';
 import 'library_queries.dart';
@@ -295,6 +296,7 @@ class _Actions extends StatelessWidget {
             onPressed: () => player.setFinished(item.id, finished: !finished),
             child: Text(finished ? 'Mark as not finished' : 'Mark as finished'),
           ),
+          DownloadButton(item.id, label: true),
         ],
       );
     },

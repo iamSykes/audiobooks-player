@@ -74,6 +74,7 @@ class Book {
     required this.version,
     required this.progress,
     required this.finished,
+    required this.downloaded,
   });
 
   final String id;
@@ -82,7 +83,7 @@ class Book {
   final bool hasCover;
   final int version;
   final double progress;
-  final bool finished;
+  final bool finished, downloaded;
 }
 
 /// Turns typed text into a safe full-text query where every word may be
@@ -131,6 +132,25 @@ class LibraryQueries {
 
   Stream<List<BookmarkRow>> bookmarks(String itemId) =>
       _tracked(ProgressStore(db).watchBookmarks(itemId));
+
+  Stream<DownloadRow?> download(String id) => _tracked(
+    (db.select(
+      db.download,
+    )..where((d) => d.itemId.equals(id))).watchSingleOrNull(),
+  );
+
+  /// All downloads, latest first.
+  Stream<List<DownloadRow>> downloads() => _tracked(
+    (db.select(
+      db.download,
+    )..orderBy([(d) => OrderingTerm.desc(d.requestedAt)])).watch(),
+  );
+
+  Stream<String?> setting(String key) => _tracked(
+    (db.select(db.kv)..where((k) => k.key.equals(key))).watchSingleOrNull().map(
+      (r) => r?.value,
+    ),
+  );
 
   /// Runs [query] now and again after changes to [tables], but never back to
   /// back: a sync changes the tables many times a second, and a slow query
@@ -262,7 +282,7 @@ class LibraryQueries {
     final ranked =
         view.search.trim().length > 2 && searchExpression(view.search) != null;
     final order = '${ranked ? 'rank, ' : ''}${view.sort.sql}, ${view.sort.tie}';
-    return _live({db.item, db.progress}, () async {
+    return _live({db.item, db.progress, db.download}, () async {
       final keys = await db
           .customSelect(
             'SELECT i.pk $from ORDER BY $order LIMIT ? OFFSET ?',
@@ -278,7 +298,9 @@ class LibraryQueries {
       final rows = await db
           .customSelect(
             'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
-            'i.updated_at, i.duration_s, p.position_s, p.is_finished '
+            'i.updated_at, i.duration_s, p.position_s, p.is_finished, '
+            'EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id '
+            "AND d.status = 'complete') AS downloaded "
             'FROM item i LEFT JOIN progress p ON p.item_id = i.id '
             'WHERE i.pk IN (${pks.join(', ')})',
           )
@@ -298,6 +320,7 @@ class LibraryQueries {
       hasCover: r.read('has_cover'),
       version: r.read('updated_at'),
       finished: finished,
+      downloaded: r.read<bool>('downloaded'),
       progress: finished || duration <= 0
           ? 0
           : (r.read<double?>('position_s') ?? 0) / duration,

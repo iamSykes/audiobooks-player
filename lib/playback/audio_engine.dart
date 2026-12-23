@@ -49,6 +49,9 @@ abstract interface class AudioEngine {
   Future<void> pause();
   Future<void> seek(int index, double offset);
 
+  /// Lets go of all files, until the next [open].
+  Future<void> stop();
+
   /// Changes the speed but not the pitch.
   Future<void> setSpeed(double speed);
 
@@ -288,6 +291,13 @@ class MpvEngine implements AudioEngine {
       );
     }
     _resumeReading();
+  }
+
+  @override
+  Future<void> stop() async {
+    _timer?.cancel();
+    _turn++;
+    await _player.stop();
   }
 
   @override

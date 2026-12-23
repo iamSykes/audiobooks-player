@@ -9,7 +9,7 @@ class FakeEngine implements AudioEngine {
   List<StreamTrack> tracks = const [];
   (int, double) place = (0, 0);
   final seeks = <(int, double)>[];
-  int opened = 0;
+  int opened = 0, stopped = 0;
   bool playing = false, disposed = false;
   double speed = 1, volume = 1;
 
@@ -51,6 +51,12 @@ class FakeEngine implements AudioEngine {
     seeks.add((index, offset));
     place = (index, offset);
     await hold?.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped++;
+    playing = false;
   }
 
   @override

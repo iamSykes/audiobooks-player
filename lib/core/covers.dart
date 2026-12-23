@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
@@ -37,6 +39,7 @@ class CoverStore {
   Future<File?> _load(String itemId, int version) async {
     final file = File(p.join(_directory.path, itemId, '$version.img'));
     if (await file.exists()) return file;
+    if (await _newer(file.parent, version) case final newer?) return newer;
     await _enter();
     try {
       if (_closed) return null;
@@ -69,6 +72,18 @@ class CoverStore {
     }
   }
 
+  /// The details kept with a download can be older than the library. They must
+  /// not bring an old version back.
+  Future<File?> _newer(Directory folder, int version) async {
+    if (!await folder.exists()) return null;
+    await for (final f in folder.list()) {
+      if (f is! File || !f.path.endsWith('.img')) continue;
+      final has = int.tryParse(p.basenameWithoutExtension(f.path));
+      if (has != null && has > version) return f;
+    }
+    return null;
+  }
+
   /// An out-of-date cover beats an empty square.
   Future<File?> _older(Directory folder) async {
     if (!await folder.exists()) return null;
@@ -93,6 +108,33 @@ class CoverStore {
       _active--;
     } else {
       _waiting.removeFirst().complete();
+    }
+  }
+
+  /// The space all covers take up.
+  Future<int> size() async {
+    if (!await _directory.exists()) return 0;
+    final path = _directory.path;
+    return Isolate.run(() {
+      var sum = 0;
+      try {
+        for (final f in Directory(path).listSync(recursive: true)) {
+          if (f is File) sum += math.max(0, f.statSync().size);
+        }
+      } on FileSystemException catch (_) {} // Deleted while counting.
+      return sum;
+    });
+  }
+
+  /// Deletes all covers except those of the books in [keep]. They are fetched
+  /// again when needed.
+  Future<void> clear({required Set<String> keep}) async {
+    if (!await _directory.exists()) return;
+    await for (final entry in _directory.list()) {
+      if (keep.contains(p.basename(entry.path))) continue;
+      try {
+        await entry.delete(recursive: true);
+      } on FileSystemException catch (_) {} // On screen right now.
     }
   }
 

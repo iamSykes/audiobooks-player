@@ -262,6 +262,33 @@ class AbsClient {
     }
   }
 
+  /// Opens an audio file for saving, from byte [from] on. The server may
+  /// answer with the whole file all the same (status 200 instead of 206).
+  Future<ResponseBody> file(
+    String itemId,
+    String ino, {
+    int from = 0,
+    CancelToken? cancel,
+  }) => _withToken((token) async {
+    try {
+      final r = await _dio.getUri<ResponseBody>(
+        resolve(baseUrl, '/api/items/${_id(itemId)}/file/${_id(ino)}/download'),
+        cancelToken: cancel,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept-Encoding': 'identity',
+            if (from > 0) 'Range': 'bytes=$from-',
+          },
+        ),
+      );
+      return r.data!;
+    } on DioException catch (e) {
+      throw toApiException(e);
+    }
+  });
+
   static String _id(String id) => Uri.encodeComponent(id);
 
   /// Best effort: signing out must work without a connection.
@@ -312,25 +339,26 @@ class AbsClient {
     String path, {
     Map<String, String>? query,
     Object? data,
-  }) async {
-    Future<Object?> attempt(String token) async {
-      final sent = DateTime.now();
-      try {
-        final r = await _dio.requestUri<Object?>(
-          resolve(baseUrl, path, query),
-          data: data,
-          options: Options(
-            method: method,
-            headers: {'Authorization': 'Bearer $token'},
-          ),
-        );
-        clock.learn(r.headers.value('date'), sent, DateTime.now());
-        return r.data;
-      } on DioException catch (e) {
-        throw toApiException(e);
-      }
+  }) => _withToken((token) async {
+    final sent = DateTime.now();
+    try {
+      final r = await _dio.requestUri<Object?>(
+        resolve(baseUrl, path, query),
+        data: data,
+        options: Options(
+          method: method,
+          headers: {'Authorization': 'Bearer $token'},
+        ),
+      );
+      clock.learn(r.headers.value('date'), sent, DateTime.now());
+      return r.data;
+    } on DioException catch (e) {
+      throw toApiException(e);
     }
+  });
 
+  /// Runs a request, once more with a new access token if the server says no.
+  Future<T> _withToken<T>(Future<T> Function(String token) attempt) async {
     final used = _tokens.access;
     try {
       return await attempt(used);

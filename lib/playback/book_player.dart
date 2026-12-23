@@ -8,6 +8,7 @@ import '../core/api/abs_client.dart';
 import '../core/api/api_exception.dart';
 import '../core/db/database.dart';
 import '../core/format.dart';
+import '../downloads/download_manager.dart';
 import '../sync/progress_store.dart';
 import '../sync/progress_sync.dart';
 import 'audio_engine.dart';
@@ -55,6 +56,8 @@ class BookPlayer extends ChangeNotifier {
     required this.sync,
     required this.ensureDetails,
     required this.createEngine,
+    this.localBook,
+    this.isOnline,
   });
 
   static const minSpeed = 0.5, maxSpeed = 3.0;
@@ -74,6 +77,10 @@ class BookPlayer extends ChangeNotifier {
   final ProgressSync sync;
   final Future<void> Function(String itemId) ensureDetails;
   final AudioEngine Function() createEngine;
+
+  /// Finds the files of a downloaded book.
+  final Future<LocalBook?> Function(String itemId)? localBook;
+  final bool Function()? isOnline;
   ProgressStore get _store => sync.store;
 
   LoadedBook? get book => _book;
@@ -115,6 +122,9 @@ class BookPlayer extends ChangeNotifier {
   StreamSubscription<ProgressRow?>? _progressRows;
   StreamSubscription<OtherPosition?>? _conflicts;
   List<StreamTrack>? _tracks;
+
+  /// True while [_tracks] are files on this device.
+  bool _local = false;
   Listening? _listening;
   DateTime? _pausedAt;
   Timer? _ticker;
@@ -158,16 +168,24 @@ class BookPlayer extends ChangeNotifier {
   Future<bool> _show(String itemId) async {
     final turn = ++_turn;
     await _closeStream();
-    final item = await (db.select(
+    final local = await localBook?.call(itemId);
+    final cached = await (db.select(
       db.item,
     )..where((i) => i.id.equals(itemId))).getSingleOrNull();
+    // A download outlives the book on the server. Its length and chapters
+    // belong to the files, whatever the server has by now.
+    final item = local == null
+        ? cached
+        : cached?.copyWith(durationS: local.book.item.durationS) ??
+              local.book.item;
     if (item == null || turn != _turn || _shutDown) return false;
     try {
-      await ensureDetails(itemId);
+      if (local == null) await ensureDetails(itemId);
     } on ApiException catch (_) {
       // Without chapters the book is still playable, if the server answers.
     }
     final chapters =
+        local?.book.chapters ??
         await (db.select(db.chapter)
               ..where((c) => c.itemId.equals(itemId))
               ..orderBy([(c) => OrderingTerm(expression: c.chapterIndex)]))
@@ -269,7 +287,10 @@ class BookPlayer extends ChangeNotifier {
       notifyListeners();
       await sync
           .refresh(book.item.id)
-          .timeout(const Duration(seconds: 3), onTimeout: () {});
+          .timeout(
+            Duration(seconds: isOnline?.call() ?? true ? 3 : 1),
+            onTimeout: () {},
+          );
       if (turn != _turn || _shutDown) return;
       _opening = false;
     }
@@ -318,11 +339,14 @@ class BookPlayer extends ChangeNotifier {
     _opening = true;
     notifyListeners();
     try {
-      final tracks = await _client.stream(
-        book.item.id,
-        await sync.deviceInfo(),
-        player: 'audiobooks',
-      );
+      final local = await localBook?.call(book.item.id);
+      final tracks =
+          local?.tracks ??
+          await _client.stream(
+            book.item.id,
+            await sync.deviceInfo(),
+            player: 'audiobooks',
+          );
       if (turn != _turn || _shutDown) return;
       if (tracks.isEmpty) {
         throw const PlaybackException('This book has no audio.');
@@ -330,6 +354,7 @@ class BookPlayer extends ChangeNotifier {
       final engine = _engine ??= createEngine();
       _engineEvents ??= engine.events.listen(_engineEvent);
       _tracks = tracks;
+      _local = local != null;
       final (index, offset) = _locate(position.value);
       final from = position.value;
       await engine.open(tracks, index: index, offset: offset, speed: _speed);
@@ -418,6 +443,17 @@ class BookPlayer extends ChangeNotifier {
         }
         unawaited(_openStream());
     }
+  }
+
+  /// Lets go of a book's files on this device, because they are going to be
+  /// deleted. If it is playing, it goes on as a stream.
+  Future<void> releaseFiles(String itemId) async {
+    if (_book?.item.id != itemId || !_local || _tracks == null) return;
+    _turn++;
+    _local = false;
+    await _closeStream();
+    await _engine?.stop();
+    if (_playing && !_shutDown) await _openStream();
   }
 
   (int, double) _locate(double position) {
@@ -626,6 +662,7 @@ class BookPlayer extends ChangeNotifier {
       duration: book.duration,
       startPosition: position.value,
       startedAt: sync.now,
+      local: _local,
     );
     listening.listened += heard;
     if (_other != null && (_listenedSinceOffer += heard) > 120) {

@@ -8,6 +8,7 @@ import 'package:audiobooks/core/account.dart';
 import 'package:audiobooks/core/api/abs_client.dart';
 import 'package:audiobooks/core/db/database.dart';
 import 'package:audiobooks/core/session.dart';
+import 'package:audiobooks/features/settings/settings_screen.dart';
 import 'package:audiobooks/core/update/updater.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/rendering.dart';
@@ -231,8 +232,17 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Settings').first);
     await settle(tester, until: find.text('Connected'));
     await picture(tester, 'desktop-settings');
-    await tester.ensureVisible(find.text('Sign out'));
-    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.text('Sign out'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await settle(tester);
     await tester.tap(find.text('Sign out'));
     await settle(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
@@ -387,6 +397,94 @@ void main() {
     await settle(tester);
     expect(player.playing, isFalse);
     await picture(tester, 'desktop-library-player');
+  });
+
+  appTest('downloads a book and shows it everywhere', (tester) async {
+    server.audio['dune'] = [
+      (File('${folder.path}/one.mp3')..writeAsStringSync('x' * 5000), 75600),
+    ];
+    final keys = <String>[];
+    const media = MethodChannel('audiobooks/media');
+    Object? shown;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(media, (
+      c,
+    ) async {
+      keys.add(c.method);
+      if (c.method == 'update') shown = c.arguments;
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        media,
+        null,
+      ),
+    );
+    await open(tester, const Size(1280, 1100));
+    await signIn(tester);
+    await tester.tap(find.bySemanticsLabel('Downloads').first);
+    await settle(tester, until: find.text('Browse library'));
+    await tester.tap(find.text('Browse library'));
+    await settle(tester);
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.text('Download'));
+    await tester.tap(find.text('Download'));
+    await settle(tester, until: find.text('Downloaded'));
+    await picture(tester, 'desktop-book-downloaded');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    await picture(tester, 'desktop-library-downloaded');
+    await tester.tap(find.bySemanticsLabel('Downloads').first);
+    await settle(tester, until: find.textContaining('1 book ·'));
+
+    await tester.tap(find.text('Dune').last);
+    await settle(tester);
+    expect(engine.playing, isTrue);
+    expect(engine.tracks.single.uri.isScheme('file'), isTrue);
+    expect(shown, containsPair('title', 'Dune'));
+    expect(shown, containsPair('position', 1200.0));
+    expect(shown, containsPair('duration', 1800.0));
+    Future<void> press(String key, [Object? value]) =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          media.name,
+          media.codec.encodeMethodCall(MethodCall(key, value)),
+          (_) {},
+        );
+    final player = container(tester).read(sessionProvider)!.player;
+    await press('next');
+    await settle(tester);
+    expect(player.position.value, 21030);
+    await press('seek', 60.0);
+    await settle(tester);
+    expect(player.position.value, 19860);
+    await press('pause');
+    await settle(tester);
+    expect(player.playing, isFalse);
+    expect(shown, containsPair('playing', false));
+
+    server.offline = true;
+    await tester.runAsync(server.dropSockets);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    await settle(tester, until: find.text('Offline'));
+    await picture(tester, 'desktop-downloads-offline');
+    await tester.tap(find.bySemanticsLabel('Library').first);
+    await settle(tester);
+    await picture(tester, 'desktop-library-offline');
+
+    await tester.tap(find.bySemanticsLabel('Settings').first);
+    await settle(tester, until: find.text('Storage'));
+    expect(find.text('0 KB'), findsNothing, reason: 'the covers seen so far');
+    await picture(tester, 'desktop-settings-storage');
+    await tester.tap(find.bySemanticsLabel('Downloads').first);
+    await settle(tester);
+    await tester.tap(find.byTooltip('Downloaded'));
+    await settle(tester, until: find.text('Delete download'));
+    await tester.tap(find.text('Delete download'));
+    await settle(tester, until: find.text('Delete this download?'));
+    await picture(tester, 'desktop-delete-download');
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete download'));
+    await settle(tester, until: find.text('Browse library'));
+    server.offline = false;
   });
 
   appTest('player on a phone, with large text', (tester) async {

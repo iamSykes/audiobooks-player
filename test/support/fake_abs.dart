@@ -40,6 +40,14 @@ class FakeAbs {
   final _streams = <String, String>{};
   final sessions = <String, Json>{};
 
+  /// What the server lets this account do, and the first byte of every request
+  /// for a file.
+  bool mayDownload = true;
+  final ranges = <int>[];
+
+  /// Breaks the next file off after this many bytes.
+  int? cutAfter;
+
   /// Added to the time in every answer.
   Duration skew = Duration.zero;
 
@@ -207,7 +215,10 @@ class FakeAbs {
           'title': file.uri.pathSegments.last,
           'contentUrl': '/api/items/$id/file/ino-$id-$i',
           'mimeType': 'audio/mpeg',
-          'metadata': {'filename': file.uri.pathSegments.last, 'size': 1},
+          'metadata': {
+            'filename': file.uri.pathSegments.last,
+            'size': file.existsSync() ? file.lengthSync() : 1,
+          },
         },
     ];
   }
@@ -289,10 +300,15 @@ class FakeAbs {
   final _serving = <Socket>{};
 
   Future<void> _file(HttpRequest r, File file) async {
+    if (!file.existsSync()) {
+      r.response.statusCode = 404;
+      return r.response.close();
+    }
     final size = file.lengthSync();
     final range = RegExp(r'bytes=(\d+)-(\d*)')
         .firstMatch(r.headers.value('range') ?? '');
     final from = math.min(int.parse(range?[1] ?? '0'), size);
+    ranges.add(from);
     final to = (range?[2] ?? '').isEmpty ? size : int.parse(range![2]!) + 1;
     r.response
       ..statusCode = range == null ? 200 : 206
@@ -305,7 +321,11 @@ class FakeAbs {
     final socket = await r.response.detachSocket();
     _serving.add(socket);
     try {
-      await socket.addStream(file.openRead(from, to));
+      final cut = cutAfter;
+      cutAfter = null;
+      await socket.addStream(
+        file.openRead(from, cut == null ? to : math.min(to, from + cut)),
+      );
       await socket.flush();
       await socket.close();
     } on Object catch (_) {
@@ -339,6 +359,7 @@ class FakeAbs {
   Json get user => {
     'id': 'user1',
     'username': username,
+    'permissions': {'download': mayDownload},
     'mediaProgress': mediaProgress,
     'bookmarks': bookmarks,
   };
@@ -430,6 +451,13 @@ class FakeAbs {
       return send(401, 'Unauthorized');
     }
     if (path == '/api/session/local-all') onSessions?.call();
+    final saved = RegExp(r'^/api/items/([^/]+)/file/ino-(.+)-(\d+)/download$')
+        .firstMatch(path);
+    if (saved != null) {
+      if (!mayDownload) return send(403);
+      final file = audio[saved[1]]?.elementAtOrNull(int.parse(saved[3]!));
+      return file == null ? send(404) : _file(r, file.$1);
+    }
     if (loseNextAnswer) {
       loseNextAnswer = false;
       _change(r.method, path, body);

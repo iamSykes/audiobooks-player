@@ -108,6 +108,30 @@ void main() {
     expect(all.every((e) => e.index == 2 && e.seconds > 10.8), isTrue);
   }, skip: missing);
 
+  test('plays files on this device, and lets go of them', () async {
+    // Spaces and accents, as in many user names.
+    final place = await Directory('${folder.path}/José 100% 书').create();
+    final file = _wav('${place.path}/001.wav', 20);
+    await engine.open(
+      [StreamTrack(Uri.file(file.absolute.path), 0, 20)],
+      index: 0,
+      offset: 7,
+      speed: 1,
+    );
+    await engine.play();
+    await until(() => (last()?.seconds ?? 0) > 7.5);
+    await engine.stop();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await place.delete(recursive: true);
+    expect(place.existsSync(), isFalse);
+
+    // Still fine for the next book.
+    events.clear();
+    await engine.open(await stream(), index: 1, offset: 3, speed: 1);
+    await engine.play();
+    await until(() => last()?.index == 1 && last()!.seconds > 3.5);
+  }, skip: missing);
+
   test('goes on to the next file and ends once', () async {
     await engine.open(await stream(), index: 1, offset: 18, speed: 2);
     await engine.play();

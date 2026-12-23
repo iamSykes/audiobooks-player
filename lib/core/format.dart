@@ -4,6 +4,17 @@ String formatDuration(double seconds) {
   return minutes < 60 ? '${minutes}m' : '${minutes ~/ 60}h ${minutes % 60}m';
 }
 
+/// "312 MB", "1.4 GB".
+String formatBytes(int bytes) {
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024, unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return '${value.toStringAsFixed(unit > 1 && value < 100 ? 1 : 0)} ${units[unit]}';
+}
+
 /// "1:02:03", "4:05".
 String formatClock(double seconds) {
   final s = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;

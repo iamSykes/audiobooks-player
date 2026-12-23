@@ -100,6 +100,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 style: context.type.display,
               ),
             ),
+            OfflineLabel(session),
             if (libraries.length > 1)
               PopupMenuButton<String>(
                 tooltip: 'Switch library',
@@ -268,12 +269,24 @@ class _BookAt extends ConsumerWidget {
   }
 }
 
-class BookTile extends StatelessWidget {
+class BookTile extends ConsumerWidget {
   const BookTile(this.book, {super.key});
   final Book book;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    if (session == null || book.downloaded) return _tile(context);
+    return ValueListenableBuilder(
+      valueListenable: session.offline,
+      // Cannot be played right now.
+      builder: (context, offline, tile) =>
+          Opacity(opacity: offline ? 0.4 : 1, child: tile),
+      child: _tile(context),
+    );
+  }
+
+  Widget _tile(BuildContext context) {
     final percent = (book.progress * 100).round();
     return Tooltip(
       message: book.title,
@@ -289,6 +302,7 @@ class BookTile extends StatelessWidget {
             'finished'
           else if (percent > 0)
             '$percent percent',
+          if (book.downloaded) 'downloaded',
         ].join(', '),
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => BookScreen(itemId: book.id)),
@@ -303,6 +317,20 @@ class BookTile extends StatelessWidget {
                   version: book.version,
                   hasCover: book.hasCover,
                 ),
+                if (book.downloaded)
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: CircleAvatar(
+                      radius: 12,
+                      backgroundColor: context.colors.canvas,
+                      child: Icon(
+                        Symbols.download_done_rounded,
+                        size: 16,
+                        color: context.colors.accent,
+                      ),
+                    ),
+                  ),
                 if (book.finished)
                   Positioned(
                     right: 8,
@@ -428,6 +456,36 @@ class _Empty extends ConsumerWidget {
       }
       return const EmptyState('There are no audiobooks in this library yet.');
     },
+  );
+}
+
+/// A small "Offline" next to a page title while there is no connection.
+class OfflineLabel extends StatelessWidget {
+  const OfflineLabel(this.session, {super.key});
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: session.offline,
+    builder: (context, offline, _) => offline
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Symbols.cloud_off_rounded,
+                size: 18,
+                color: context.colors.warning,
+              ),
+              const SizedBox(width: Space.s1),
+              Text(
+                'Offline',
+                style: context.type.subhead.copyWith(
+                  color: context.colors.warning,
+                ),
+              ),
+            ],
+          )
+        : const SizedBox.shrink(),
   );
 }
 

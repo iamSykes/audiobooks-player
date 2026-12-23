@@ -8,6 +8,7 @@ import 'core/session.dart';
 import 'design/theme.dart';
 import 'design/widgets.dart';
 import 'features/connect/connect_screen.dart';
+import 'features/downloads/downloads_screen.dart';
 import 'features/library/library_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player_keys.dart';
@@ -37,7 +38,7 @@ class AudiobooksApp extends ConsumerWidget {
   }
 }
 
-/// Bottom tabs on narrow windows, a sidebar on wide ones. Home, Downloads and
+/// Bottom tabs on narrow windows, a sidebar on wide ones. Home and
 /// Profile join these as they are built.
 class Shell extends ConsumerStatefulWidget {
   const Shell({super.key});
@@ -49,6 +50,7 @@ class Shell extends ConsumerStatefulWidget {
 class _ShellState extends ConsumerState<Shell> {
   static const _places = [
     (Symbols.library_books_rounded, 'Library'),
+    (Symbols.download_rounded, 'Downloads'),
     (Symbols.settings_rounded, 'Settings'),
   ];
   int _index = 0;
@@ -81,7 +83,11 @@ class _ShellState extends ConsumerState<Shell> {
     final width = MediaQuery.sizeOf(context).width;
     final page = IndexedStack(
       index: _index,
-      children: const [LibraryScreen(), SettingsScreen()],
+      children: [
+        const LibraryScreen(),
+        DownloadsScreen(onBrowse: () => setState(() => _index = 0)),
+        const SettingsScreen(),
+      ],
     );
     if (width < 600) {
       return Scaffold(

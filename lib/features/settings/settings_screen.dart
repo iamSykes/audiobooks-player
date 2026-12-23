@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import 'storage_section.dart';
 import 'update_section.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -60,6 +61,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ]),
         _Group('Listening', [_ListeningSync(session)]),
+        _Group('Storage', [StorageSection(session)]),
         _Group('Appearance', [
           Wrap(
             spacing: Space.s2,
@@ -103,7 +105,7 @@ class SettingsScreen extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
         content: const Text(
-          'Your saved library stays on this device for when you sign back in.',
+          'Your saved library and downloads stay on this device for when you sign back in.',
         ),
         actions: [
           TextButton(
