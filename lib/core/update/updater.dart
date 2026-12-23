@@ -24,7 +24,7 @@ class UpdateState {
 
   final UpdateStep step;
 
-  /// A folder on Windows, an address on Android.
+  /// A folder on Windows, an address or a Google Drive link on Android.
   final String source;
   final UpdateInfo? info;
   final double progress;
@@ -58,7 +58,7 @@ class UpdatePlatform {
       // Windows takes updates only from its own disk. Unlike Android, it would
       // not notice a file changed by someone else on the network.
       : isAndroid
-      ? HttpSource.tryParse(source)
+      ? DriveSource.tryParse(source) ?? HttpSource.tryParse(source)
       : FolderSource(source);
 }
 
@@ -71,6 +71,7 @@ final updatePlatformProvider = Provider<UpdatePlatform?>((ref) {
     return UpdatePlatform(
       name: 'android',
       build: appBuild,
+      defaultSource: () async => defaultUpdateSource,
       // Android then asks for confirmation and restarts the app itself.
       install: (file) =>
           _android.invokeMethod<void>('install', {'path': file.path}),
@@ -110,9 +111,8 @@ class Updater extends Notifier<UpdateState> {
     var source = '';
     try {
       source = (await _saved.readAsString()).trim();
-    } on FileSystemException {
-      source = await platform.defaultSource?.call() ?? '';
-    }
+    } on FileSystemException catch (_) {} // Never changed.
+    if (source.isEmpty) source = await platform.defaultSource?.call() ?? '';
     if (!ref.mounted) return;
     state = UpdateState(source: source);
     if (source.isNotEmpty) await check(quiet: true);

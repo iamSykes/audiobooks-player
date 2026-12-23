@@ -12,6 +12,9 @@ const appVersion = String.fromEnvironment(
 );
 const appBuild = int.fromEnvironment('APP_BUILD');
 
+/// Where the Android app gets its updates until another source is chosen.
+const defaultUpdateSource = String.fromEnvironment('UPDATE_SOURCE');
+
 const updateList = 'latest.json';
 
 class UpdateException implements Exception {
@@ -63,8 +66,8 @@ class UpdateInfo {
   }
 }
 
-/// Where updates come from: a folder on this PC, or for a phone, the address
-/// shown by the desktop app.
+/// Where updates come from: a folder on this PC, or for a phone, Google Drive
+/// or the address shown by the desktop app.
 abstract interface class UpdateSource {
   Future<String> readList();
   Future<Stream<List<int>>> open(String file);
@@ -132,6 +135,83 @@ class HttpSource implements UpdateSource {
   }
 }
 
+/// Two files in Google Drive that anyone with the link may view: the list, and
+/// the update, which the list gives the id of.
+class DriveSource implements UpdateSource {
+  DriveSource(this.listId, {Uri? server})
+    : _server =
+          server ?? Uri.parse('https://drive.usercontent.google.com/download');
+
+  final String listId;
+  final Uri _server;
+
+  static final _id = RegExp(r'^[A-Za-z0-9_-]{10,}$');
+
+  /// Accepts the links that Google Drive gives for the list.
+  static DriveSource? tryParse(String text) {
+    final uri = Uri.tryParse(text.trim());
+    if (uri == null || !uri.host.endsWith('.google.com')) return null;
+    final parts = uri.pathSegments;
+    final at = parts.indexOf('d') + 1;
+    final id =
+        uri.queryParameters['id'] ??
+        (at > 0 && at < parts.length ? parts[at] : '');
+    return _id.hasMatch(id) ? DriveSource(id) : null;
+  }
+
+  @override
+  Future<String> readList() async => utf8.decodeStream(await _get(listId));
+
+  @override
+  Future<Stream<List<int>>> open(String file) async {
+    Object? id;
+    try {
+      final list = jsonDecode(await readList()) as Map<String, dynamic>;
+      for (final entry in list.values.whereType<Map<String, dynamic>>()) {
+        if (entry['file'] == file) id = entry['driveId'];
+      }
+    } on FormatException catch (_) {}
+    if (id is! String || !_id.hasMatch(id)) {
+      throw const UpdateException('The update list could not be read.');
+    }
+    return _get(id);
+  }
+
+  Future<Stream<List<int>>> _get(String id) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.getUrl(
+        _server.replace(
+          queryParameters: {
+            'id': id,
+            'export': 'download',
+            // Otherwise a page about unchecked files can come first.
+            'confirm': 't',
+          },
+        ),
+      );
+      final response = await request.close();
+      // Without access there is a web page in place of the file.
+      if (response.statusCode != 200 ||
+          response.headers.contentType?.mimeType == 'text/html') {
+        throw const UpdateException(
+          'Google Drive does not hand out the update. Check that the files '
+          'are still shared by link.',
+        );
+      }
+      return response;
+    } on IOException {
+      throw const UpdateException(
+        "Can't reach Google Drive. Check your connection.",
+      );
+    } finally {
+      // Lets a running download finish.
+      client.close();
+    }
+  }
+}
+
 /// Copies the update to [target] and checks it arrived intact.
 Future<void> fetchUpdate(
   UpdateSource source,
@@ -147,7 +227,10 @@ Future<void> fetchUpdate(
       (await source.open(info.file)).map((chunk) {
         done += chunk.length;
         if (done > info.size) {
-          throw const UpdateException('The update file is damaged.');
+          throw const UpdateException(
+            'The update is damaged or not completely there yet. Try again in a '
+            'few minutes.',
+          );
         }
         onProgress(done / info.size);
         return chunk;
@@ -156,7 +239,10 @@ Future<void> fetchUpdate(
     await out.close();
     final hash = await sha256.bind(target.openRead()).first;
     if (done != info.size || '$hash' != info.sha256) {
-      throw const UpdateException('The update file is damaged.');
+      throw const UpdateException(
+        'The update is damaged or not completely there yet. Try again in a '
+        'few minutes.',
+      );
     }
   } catch (e) {
     try {

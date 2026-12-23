@@ -19,6 +19,13 @@ $name = "$($Matches[1]).$([int]$Matches[2] + 1)"
 $build = [int]$Matches[3] + 1
 $flags = @('--release', "--build-name=$name", "--build-number=$build", "--dart-define=APP_VERSION=$name", "--dart-define=APP_BUILD=$build")
 
+$driveFile = Join-Path $PSScriptRoot 'drive.json'
+if (Test-Path $driveFile) {
+    # So that the Android app knows where updates are without being told.
+    $id = ([IO.File]::ReadAllText($driveFile) | ConvertFrom-Json).list
+    $flags += "--dart-define=UPDATE_SOURCE=https://drive.google.com/file/d/$id/view"
+}
+
 function Get-Entry($file) {
     [ordered]@{
         version = $name
@@ -68,3 +75,4 @@ Move-Item "$listFile.tmp" $listFile -Force
 $keep = @($list.Values | ForEach-Object { $_.file })
 Get-ChildItem $dist -File | Where-Object { $_.Name -match '^audiobooks-(windows|android)-.*\.(zip|apk)$' -and $keep -notcontains $_.Name } | Remove-Item
 "Version $name (build $build) is ready in $dist"
+if ($Android -and (Test-Path $driveFile)) { & (Join-Path $PSScriptRoot 'publish-drive.ps1') }
