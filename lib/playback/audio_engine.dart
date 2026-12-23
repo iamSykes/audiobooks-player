@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:media_kit/media_kit.dart';
 
 import '../core/api/abs_client.dart';
+import 'android_engine.dart';
 
 class PlaybackException implements Exception {
   const PlaybackException(this.message);
@@ -60,11 +61,8 @@ abstract interface class AudioEngine {
   Future<void> dispose();
 }
 
-AudioEngine createAudioEngine() => Platform.isWindows
-    ? MpvEngine()
-    : throw const PlaybackException(
-        'Playback is not available on this device yet.',
-      );
+AudioEngine createAudioEngine() =>
+    Platform.isAndroid ? ExoEngine() : MpvEngine();
 
 /// Plays with mpv, through media_kit.
 ///

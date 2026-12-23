@@ -11,6 +11,7 @@ import 'app.dart';
 import 'core/account.dart';
 import 'core/session.dart';
 import 'core/update/windows_install.dart';
+import 'playback/android_media.dart';
 
 Future<void> main(List<String> args) async {
   if (args case [finishUpdateFlag, final folder]) {
@@ -30,6 +31,7 @@ Future<void> main(List<String> args) async {
   final services = Services(
     directory: await getApplicationSupportDirectory(),
     tokens: const SecureTokenStore(),
+    android: Platform.isAndroid ? await AndroidMedia.start() : null,
   );
   final state = await services.state.load();
   final account = state.account;

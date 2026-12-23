@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../downloads/download_manager.dart';
+import '../downloads/download_notice.dart';
 import '../features/library/library_queries.dart';
 import '../sync/library_store.dart';
 import '../sync/library_sync.dart';
+import '../playback/android_media.dart';
 import '../playback/audio_engine.dart';
 import '../playback/book_player.dart';
 import '../playback/media_controls.dart';
@@ -32,6 +34,7 @@ class Session {
     required this.signInExpired,
     required Directory downloadFolder,
     AudioEngine Function() createEngine = createAudioEngine,
+    this._android,
   }) : queries = LibraryQueries(db),
        sync = LibrarySync(client, LibraryStore(db)) {
     progress = ProgressSync(
@@ -66,6 +69,10 @@ class Session {
         (item) => covers.get(item.id, item.updatedAt),
       );
     }
+    if (_android case final android?) {
+      android.attach(player, (item) => covers.get(item.id, item.updatedAt));
+      _notice = DownloadNotice(downloads);
+    }
     live = LiveUpdates(
       client,
       sync,
@@ -90,6 +97,8 @@ class Session {
   late final BookPlayer player;
   late final DownloadManager downloads;
   MediaControls? _media;
+  final AndroidMedia? _android;
+  DownloadNotice? _notice;
 
   /// True once there has been no connection for a few seconds, so a short gap
   /// does not make the screen flicker.
@@ -142,6 +151,8 @@ class Session {
     _offlineSoon?.cancel();
     live.connected.removeListener(_connectionChanged);
     _media?.dispose();
+    _notice?.dispose();
+    _android?.detach(player);
     live.dispose();
     await downloads.dispose();
     await player.shutDown();
@@ -165,6 +176,7 @@ class Services {
     this.openDatabase = AppDatabase.file,
     this.autoStart = true,
     this.createEngine = createAudioEngine,
+    this.android,
   });
 
   final Directory directory;
@@ -172,6 +184,9 @@ class Services {
   final AppDatabase Function(File) openDatabase;
   final bool autoStart;
   final AudioEngine Function() createEngine;
+
+  /// Only on Android.
+  final AndroidMedia? android;
 
   AppStateStore get state => AppStateStore(directory);
 }
@@ -224,6 +239,7 @@ class SessionController extends Notifier<Session?> {
       signInExpired: expired,
       downloadFolder: Directory(p.join(folder.path, 'downloads')),
       createEngine: services.createEngine,
+      android: services.android,
       db: services.openDatabase(File(p.join(folder.path, 'library.sqlite'))),
       covers: CoverStore(
         account.baseUrl,

@@ -170,10 +170,21 @@ void main() {
     engine = FakeEngine();
     await body(tester);
     await close(tester);
-    await tester.runAsync(() async {
-      await server.stop();
-      await folder.delete(recursive: true);
-    });
+    await tester.runAsync(server.stop);
+    // Windows refuses while a cover is still open, and reading it only goes
+    // on with a pump.
+    for (var gone = false, tries = 0; !gone; tries++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() async {
+        try {
+          await folder.delete(recursive: true);
+          gone = true;
+        } on FileSystemException {
+          if (tries == 50) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+    }
     // Requests cut off by this still have to finish failing.
     await tester.pump(const Duration(seconds: 1));
   });

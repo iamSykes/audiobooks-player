@@ -39,7 +39,8 @@ desktop app's settings, turn on "Share with my phone" and enter the address it
 shows in the phone app.
 
 Android only accepts updates signed with the same key as the installed app, so
-keep that key.
+keep that key: `tool\android-key.ps1` makes it once, in
+`audiobooks-signing` in your user folder. Store a copy of that folder elsewhere.
 
 ## Test
 

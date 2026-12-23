@@ -29,6 +29,10 @@ function Get-Entry($file) {
     }
 }
 
+if ($Android -and -not (Test-Path (Join-Path $root 'android\key.properties'))) {
+    throw 'The Android key is missing. Run tool\android-key.ps1 first.'
+}
+
 New-Item -ItemType Directory -Force $dist | Out-Null
 $listFile = Join-Path $dist 'latest.json'
 $list = [ordered]@{}

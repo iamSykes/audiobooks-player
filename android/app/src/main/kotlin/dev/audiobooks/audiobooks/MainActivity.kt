@@ -1,29 +1,63 @@
 package dev.audiobooks.audiobooks
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import kotlin.concurrent.thread
 
-class MainActivity : FlutterActivity() {
+// Shares its engine with the playback service, so audio goes on without a screen.
+class MainActivity : AudioServiceActivity() {
     private val installStatus = "dev.audiobooks.INSTALL_STATUS"
     private var pending: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PlaybackHold.start(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/update")
             .setMethodCallHandler { call, result ->
                 val path = call.argument<String>("path")
                 if (call.method != "install" || path == null) result.notImplemented()
                 else install(File(path), result)
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/background")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "askForNotifications" -> askForNotifications()
+                    "downloading" -> DownloadService.show(
+                        applicationContext,
+                        call.argument<String>("title") ?: "",
+                        call.argument<Int>("percent") ?: -1,
+                    )
+                    "downloaded" -> DownloadService.hide()
+                    "playbackPaused" -> PlaybackHold.paused()
+                    "playbackEnded" -> PlaybackHold.ended()
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                result.success(null)
+            }
+    }
+
+    /** Playing and downloading also work without it, only not visibly. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || isFinishing || isDestroyed) return
+        val wanted = Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(wanted) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(wanted), 1)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        DownloadService.appOpened()
     }
 
     private fun install(apk: File, result: MethodChannel.Result) {

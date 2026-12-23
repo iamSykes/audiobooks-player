@@ -494,6 +494,11 @@ class DownloadManager {
 
   // ───────────────────────── Small things ─────────────────────────
 
+  Future<String?> title(String itemId) async {
+    final row = await _row(itemId);
+    return row == null ? null : SavedBook.fromJson(row.metadata).item.title;
+  }
+
   Future<DownloadRow?> _row(String itemId) => (db.select(
     db.download,
   )..where((d) => d.itemId.equals(itemId))).getSingleOrNull();
