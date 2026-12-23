@@ -371,6 +371,19 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Open player, Dune'));
     await settle(tester, until: find.byTooltip('Close player'));
     await picture(tester, 'desktop-player');
+    // The lists are below the window until someone scrolls or asks for them.
+    final tabs = find.text('Bookmarks');
+    bool seen() => tabs.hitTestable().evaluate().isNotEmpty;
+    expect(seen(), isFalse);
+    final mouse = TestPointer(1, ui.PointerDeviceKind.mouse)
+      ..hover(const Offset(400, 400));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 500)));
+    await settle(tester);
+    expect(seen(), isTrue);
+    await picture(tester, 'desktop-player-scrolled');
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, -500)));
+    await settle(tester);
+    expect(seen(), isFalse);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -388,10 +401,14 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(tester);
-    await tester.tap(find.text('Bookmarks'));
+    await tester.tap(find.byTooltip('Chapters and bookmarks'));
+    await settle(tester);
+    expect(find.text('Chapter 12').hitTestable(), findsOneWidget);
+    await picture(tester, 'desktop-player-chapters');
+    await tester.tap(tabs.hitTestable());
     await settle(tester, until: find.textContaining('5:51:00'));
     expect(server.bookmarks.single['time'], 21060);
-    await tester.tap(find.text('Chapters'));
+    await tester.tap(find.byTooltip('Chapters and bookmarks'));
     await settle(tester, until: find.text('Chapter 13'));
     await tester.tap(find.text('Chapter 13').last);
     await settle(tester, until: find.textContaining('Back to'));

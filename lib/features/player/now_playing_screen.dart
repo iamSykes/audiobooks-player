@@ -81,7 +81,7 @@ class NowPlayingScreen extends ConsumerWidget {
     VoidCallback close,
   ) => LayoutBuilder(
     builder: (context, box) {
-      final wide = box.maxWidth >= 840;
+      if (box.maxWidth >= 840) return _WidePlayer(player, book, close);
       final header = Padding(
         padding: const EdgeInsets.all(Space.s2),
         child: Row(
@@ -92,56 +92,14 @@ class NowPlayingScreen extends ConsumerWidget {
               icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
             ),
             const Spacer(),
-            if (!wide)
-              IconButton(
-                tooltip: 'Chapters and bookmarks',
-                onPressed: () => _showLists(context, player),
-                icon: const Icon(Symbols.format_list_bulleted_rounded),
-              ),
+            IconButton(
+              tooltip: 'Chapters and bookmarks',
+              onPressed: () => _showLists(context, player),
+              icon: const Icon(Symbols.format_list_bulleted_rounded),
+            ),
           ],
         ),
       );
-      if (wide) {
-        final cover = math.min(
-          440.0,
-          math.min(box.maxWidth * 0.4, box.maxHeight - 160),
-        );
-        return Column(
-          children: [
-            header,
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1200),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Space.s10,
-                      0,
-                      Space.s10,
-                      Space.s8,
-                    ),
-                    child: Row(
-                      children: [
-                        _BigCover(player, book, size: math.max(160, cover)),
-                        const SizedBox(width: Space.s12),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              _Controls(player, book),
-                              const SizedBox(height: Space.s4),
-                              Expanded(child: PlayerLists(player)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      }
       final cover = math.min(
         300.0,
         math.min(box.maxWidth - 64, box.maxHeight * 0.42),
@@ -201,6 +159,206 @@ class NowPlayingScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Fills the window with the cover and the controls. Chapters and bookmarks
+/// are further down.
+class _WidePlayer extends ConsumerStatefulWidget {
+  const _WidePlayer(this.player, this.book, this.close);
+  final BookPlayer player;
+  final LoadedBook book;
+  final VoidCallback close;
+
+  @override
+  ConsumerState<_WidePlayer> createState() => _WidePlayerState();
+}
+
+class _WidePlayerState extends ConsumerState<_WidePlayer> {
+  late final _scroll = ScrollController()..addListener(_scrolled);
+  final _inLists = ValueNotifier(false);
+  final _top = GlobalKey(), _tabs = GlobalKey();
+  bool _bookmarks = false;
+  String? _bookId;
+  Stream<List<BookmarkRow>>? _saved;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _inLists.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls down to the chapter that is playing.
+  Future<void> _showChapter() async {
+    if (_bookmarks) {
+      setState(() => _bookmarks = false);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted) return;
+    final chapter = widget.player.chapter;
+    final tabs = _tabs.currentContext?.size?.height ?? 0;
+    final to =
+        (_top.currentContext?.size?.height ??
+            _scroll.position.viewportDimension) +
+        (chapter < 2 ? 0 : tabs + (chapter - 1) * PlayerLists.rowHeight);
+    await _go(math.min(to, _scroll.position.maxScrollExtent));
+  }
+
+  Future<void> _go(double to) async {
+    if (MediaQuery.disableAnimationsOf(context)) return _scroll.jumpTo(to);
+    await _scroll.animateTo(
+      to,
+      duration: const Duration(milliseconds: 400),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _scrolled() {
+    final top = _top.currentContext?.size?.height ?? double.infinity;
+    final tabs = _tabs.currentContext?.size?.height ?? 0;
+    _inLists.value = _scroll.offset >= top + tabs;
+  }
+
+  /// The tabs stay within reach in a long list.
+  Widget _tabsAbove() => ValueListenableBuilder(
+    valueListenable: _inLists,
+    builder: (context, inLists, _) => !inLists
+        ? const SizedBox.shrink()
+        : _ListTabs(
+            bookmarks: _bookmarks,
+            onChanged: (v) {
+              if (v == _bookmarks) return;
+              _scroll.jumpTo(_top.currentContext?.size?.height ?? 0);
+              setState(() => _bookmarks = v);
+            },
+          ),
+  );
+
+  /// Back up to the controls after choosing from a list.
+  void _chosen() => unawaited(_go(0));
+
+  @override
+  Widget build(BuildContext context) {
+    final player = widget.player, book = widget.book;
+    if (_bookId != book.item.id) {
+      _bookId = book.item.id;
+      _saved = ref.read(sessionProvider)?.queries.bookmarks(book.item.id);
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(Space.s2),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Close player',
+                onPressed: widget.close,
+                icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
+              ),
+              Expanded(child: Center(child: _tabsAbove())),
+              IconButton(
+                tooltip: 'Chapters and bookmarks',
+                onPressed: _showChapter,
+                icon: const Icon(Symbols.format_list_bulleted_rounded),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final side = EdgeInsets.symmetric(
+                horizontal: Space.s10 + math.max(0, (box.maxWidth - 1200) / 2),
+              );
+              final cover = math.min(
+                440.0,
+                math.min(box.maxWidth * 0.4, box.maxHeight - 100),
+              );
+              return Material(
+                type: MaterialType.transparency,
+                child: PullToClose(
+                  child: CustomScrollView(
+                    controller: _scroll,
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: ConstrainedBox(
+                          key: _top,
+                          constraints: BoxConstraints(minHeight: box.maxHeight),
+                          child: Padding(
+                            padding: side.copyWith(bottom: Space.s10),
+                            child: Row(
+                              children: [
+                                _BigCover(
+                                  player,
+                                  book,
+                                  size: math.max(160, cover),
+                                ),
+                                const SizedBox(width: Space.s12),
+                                Expanded(child: _Controls(player, book)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: side,
+                        sliver: SliverToBoxAdapter(
+                          child: Padding(
+                            key: _tabs,
+                            padding: const EdgeInsets.only(bottom: Space.s2),
+                            child: _ListTabs(
+                              bookmarks: _bookmarks,
+                              onChanged: (v) => setState(() => _bookmarks = v),
+                            ),
+                          ),
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: side.copyWith(bottom: Space.s8),
+                        sliver: _bookmarks
+                            ? _bookmarkList(player)
+                            : ValueListenableBuilder(
+                                valueListenable: player.position,
+                                // It only depends on which chapter is playing.
+                                builder: (context, _, _) => _ChapterList(
+                                  player: player,
+                                  book: book,
+                                  current: player.chapter,
+                                  rowHeight: PlayerLists.rowHeight,
+                                  onChosen: _chosen,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bookmarkList(BookPlayer player) => StreamBuilder(
+    stream: _saved,
+    builder: (context, snapshot) {
+      final saved = snapshot.data ?? const [];
+      if (saved.isEmpty) {
+        return const SliverToBoxAdapter(
+          child: SizedBox(
+            height: 200,
+            child: EmptyState('No bookmarks in this book yet.'),
+          ),
+        );
+      }
+      return SliverList.builder(
+        itemCount: saved.length,
+        itemBuilder: (context, i) =>
+            _bookmarkRow(player, saved[i], onChosen: _chosen),
+      );
+    },
+  );
 }
 
 class _BigCover extends StatelessWidget {
@@ -349,14 +507,16 @@ class PlayerLists extends ConsumerStatefulWidget {
   final BookPlayer player;
   final VoidCallback? onChosen;
 
+  static const rowHeight = 48.0;
+
   @override
   ConsumerState<PlayerLists> createState() => _PlayerListsState();
 }
 
 class _PlayerListsState extends ConsumerState<PlayerLists> {
-  static const _row = 48.0;
   late final _scroll = ScrollController(
-    initialScrollOffset: math.max(0, widget.player.chapter - 1) * _row,
+    initialScrollOffset:
+        math.max(0, widget.player.chapter - 1) * PlayerLists.rowHeight,
   );
   bool _bookmarks = false;
   String? _bookId;
@@ -379,21 +539,9 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: Space.s2,
-          children: [
-            for (final (label, value) in const [
-              ('Chapters', false),
-              ('Bookmarks', true),
-            ])
-              IntrinsicWidth(
-                child: AppChip(
-                  label: label,
-                  selected: _bookmarks == value,
-                  onPressed: () => setState(() => _bookmarks = value),
-                ),
-              ),
-          ],
+        _ListTabs(
+          bookmarks: _bookmarks,
+          onChanged: (v) => setState(() => _bookmarks = v),
         ),
         const SizedBox(height: Space.s2),
         Expanded(
@@ -417,7 +565,7 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
           book: book,
           current: player.chapter,
           controller: _scroll,
-          rowHeight: _row,
+          rowHeight: PlayerLists.rowHeight,
           onChosen: widget.onChosen,
         ),
       );
@@ -431,41 +579,70 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
       }
       return ListView.builder(
         itemCount: saved.length,
-        itemBuilder: (context, i) {
-          final b = saved[i];
-          return _Row(
-            title: b.title,
-            time: formatClock(b.timeS.toDouble()),
-            onPressed: () {
-              unawaited(player.seek(b.timeS.toDouble(), undoable: true));
-              widget.onChosen?.call();
-            },
-            trailing: IconButton(
-              tooltip: 'Delete bookmark',
-              icon: const Icon(Symbols.delete_rounded, size: 20),
-              onPressed: () => player.sync.deleteBookmark(b.itemId, b.timeS),
-            ),
-          );
-        },
+        itemBuilder: (context, i) =>
+            _bookmarkRow(player, saved[i], onChosen: widget.onChosen),
       );
     },
   );
 }
 
+class _ListTabs extends StatelessWidget {
+  const _ListTabs({required this.bookmarks, required this.onChanged});
+  final bool bookmarks;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: Space.s2,
+    children: [
+      for (final (label, value) in const [
+        ('Chapters', false),
+        ('Bookmarks', true),
+      ])
+        IntrinsicWidth(
+          child: AppChip(
+            label: label,
+            selected: bookmarks == value,
+            onPressed: () => onChanged(value),
+          ),
+        ),
+    ],
+  );
+}
+
+Widget _bookmarkRow(
+  BookPlayer player,
+  BookmarkRow b, {
+  VoidCallback? onChosen,
+}) => _Row(
+  title: b.title,
+  time: formatClock(b.timeS.toDouble()),
+  onPressed: () {
+    unawaited(player.seek(b.timeS.toDouble(), undoable: true));
+    onChosen?.call();
+  },
+  trailing: IconButton(
+    tooltip: 'Delete bookmark',
+    icon: const Icon(Symbols.delete_rounded, size: 20),
+    onPressed: () => player.sync.deleteBookmark(b.itemId, b.timeS),
+  ),
+);
+
+/// A list of its own with a [controller], and otherwise part of another one.
 class _ChapterList extends StatefulWidget {
   const _ChapterList({
     required this.player,
     required this.book,
     required this.current,
-    required this.controller,
     required this.rowHeight,
-    required this.onChosen,
+    this.controller,
+    this.onChosen,
   });
 
   final BookPlayer player;
   final LoadedBook book;
   final int current;
-  final ScrollController controller;
+  final ScrollController? controller;
   final double rowHeight;
   final VoidCallback? onChosen;
 
@@ -484,23 +661,31 @@ class _ChapterListState extends State<_ChapterList> {
   }
 
   @override
-  Widget build(BuildContext context) => _list ??= ListView.builder(
-    controller: widget.controller,
-    itemCount: widget.book.chapters.length,
-    itemExtent: widget.rowHeight,
-    itemBuilder: (context, i) {
-      final c = widget.book.chapters[i];
-      return _Row(
-        title: c.title,
-        time: formatClock(c.endS - c.startS),
-        selected: i == widget.current,
-        onPressed: () {
-          unawaited(widget.player.goToChapter(i));
-          widget.onChosen?.call();
-        },
-      );
-    },
-  );
+  Widget build(BuildContext context) => _list ??= widget.controller == null
+      ? SliverFixedExtentList.builder(
+          itemCount: widget.book.chapters.length,
+          itemExtent: widget.rowHeight,
+          itemBuilder: _chapter,
+        )
+      : ListView.builder(
+          controller: widget.controller,
+          itemCount: widget.book.chapters.length,
+          itemExtent: widget.rowHeight,
+          itemBuilder: _chapter,
+        );
+
+  Widget _chapter(BuildContext context, int i) {
+    final c = widget.book.chapters[i];
+    return _Row(
+      title: c.title,
+      time: formatClock(c.endS - c.startS),
+      selected: i == widget.current,
+      onPressed: () {
+        unawaited(widget.player.goToChapter(i));
+        widget.onChosen?.call();
+      },
+    );
+  }
 }
 
 class _Row extends StatelessWidget {
