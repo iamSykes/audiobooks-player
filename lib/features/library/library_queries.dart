@@ -297,17 +297,18 @@ class LibraryQueries {
       final pks = [for (final k in keys) k.read<int>('pk')];
       final rows = await db
           .customSelect(
-            '$_columns '
+            '$bookColumns '
             'FROM item i LEFT JOIN progress p ON p.item_id = i.id '
             'WHERE i.pk IN (${pks.join(', ')})',
           )
           .get();
-      final byPk = {for (final r in rows) r.read<int>('pk'): _book(r)};
+      final byPk = {for (final r in rows) r.read<int>('pk'): bookFrom(r)};
       return [for (final pk in pks) ?byPk[pk]];
     });
   }
 
-  static const _columns =
+  /// What [bookFrom] needs, for `item i` and `progress p`.
+  static const bookColumns =
       'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
       'i.updated_at, i.duration_s, p.position_s, p.is_finished, '
       'EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id '
@@ -321,7 +322,7 @@ class LibraryQueries {
         for (final l in await db.select(db.library).get()) {
           final rows = await db
               .customSelect(
-                '$_columns, i.added_at FROM item i '
+                '$bookColumns, i.added_at FROM item i '
                 'LEFT JOIN progress p ON p.item_id = i.id '
                 'WHERE i.library_id = ? AND i.removed_at IS NULL '
                 'AND i.num_tracks > 0 '
@@ -330,14 +331,14 @@ class LibraryQueries {
               )
               .get();
           found.addAll([
-            for (final r in rows) (r.read<int>('added_at'), _book(r)),
+            for (final r in rows) (r.read<int>('added_at'), bookFrom(r)),
           ]);
         }
         found.sort((a, b) => b.$1.compareTo(a.$1));
         return [for (final (_, book) in found.take(limit)) book];
       });
 
-  Book _book(QueryRow r) {
+  Book bookFrom(QueryRow r) {
     final duration = r.read<double>('duration_s');
     final finished = r.read<bool?>('is_finished') ?? false;
     return Book(

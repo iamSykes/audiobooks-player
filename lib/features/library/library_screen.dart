@@ -277,8 +277,11 @@ class _BookAt extends ConsumerWidget {
 }
 
 class BookTile extends ConsumerWidget {
-  const BookTile(this.book, {super.key});
+  const BookTile(this.book, {this.caption, super.key});
   final Book book;
+
+  /// Shown instead of the author.
+  final String? caption;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -304,7 +307,10 @@ class BookTile extends ConsumerWidget {
         color: Colors.transparent,
         label: [
           book.title,
-          if (book.author != null) 'by ${book.author}',
+          if (caption case final text?)
+            if (text.isNotEmpty) text else ...[]
+          else if (book.author != null)
+            'by ${book.author}',
           if (book.finished)
             'finished'
           else if (percent > 0)
@@ -367,7 +373,7 @@ class BookTile extends ConsumerWidget {
               ),
             ),
             Text(
-              book.author ?? 'Unknown author',
+              caption ?? book.author ?? 'Unknown author',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.type.caption.copyWith(

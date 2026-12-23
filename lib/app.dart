@@ -14,6 +14,7 @@ import 'features/library/library_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player_keys.dart';
 import 'features/profile/profile_screen.dart';
+import 'features/recommended/recommended_screen.dart';
 import 'features/settings/settings_screen.dart';
 
 class AudiobooksApp extends ConsumerWidget {
@@ -49,10 +50,11 @@ class Shell extends ConsumerStatefulWidget {
 }
 
 class _ShellState extends ConsumerState<Shell> {
-  static const _library = 1, _profile = 3, _settings = 4;
+  static const _library = 1, _recommended = 2, _profile = 4, _settings = 5;
   static const _places = [
     (Symbols.home_rounded, 'Home'),
     (Symbols.library_books_rounded, 'Library'),
+    (Symbols.auto_awesome_rounded, 'Recommended'),
     (Symbols.download_rounded, 'Downloads'),
     (Symbols.person_rounded, 'Profile'),
     // On narrow windows this opens from the profile.
@@ -93,6 +95,7 @@ class _ShellState extends ConsumerState<Shell> {
       children: [
         const HomeScreen(),
         const LibraryScreen(),
+        RecommendedScreen(onBrowse: () => _go(_library)),
         DownloadsScreen(onBrowse: () => _go(_library)),
         ProfileScreen(
           onBrowse: () => _go(_library),
@@ -112,15 +115,22 @@ class _ShellState extends ConsumerState<Shell> {
             ],
           ),
         ),
-        bottomNavigationBar: NavigationBar(
-          backgroundColor: context.colors.canvas,
-          indicatorColor: context.colors.accentSoft,
-          selectedIndex: _index == _settings ? _profile : _index,
-          onDestinationSelected: _go,
-          destinations: [
-            for (final (icon, label) in _places.take(_settings))
-              NavigationDestination(icon: Icon(icon), label: label),
-          ],
+        // Five labels side by side leave no room for larger text.
+        bottomNavigationBar: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1,
+          child: NavigationBar(
+            backgroundColor: context.colors.canvas,
+            indicatorColor: context.colors.accentSoft,
+            selectedIndex: _index == _settings ? _profile : _index,
+            onDestinationSelected: _go,
+            destinations: [
+              for (final (i, (icon, label)) in _places.take(_settings).indexed)
+                NavigationDestination(
+                  icon: Icon(icon),
+                  label: i == _recommended ? 'For you' : label,
+                ),
+            ],
+          ),
         ),
       );
     }

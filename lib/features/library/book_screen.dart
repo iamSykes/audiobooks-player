@@ -15,6 +15,7 @@ import '../downloads/download_button.dart';
 import '../player/mini_player.dart';
 import 'cover.dart';
 import 'library_queries.dart';
+import 'related_books.dart';
 import '../profile/profile_queries.dart';
 
 final _itemProvider = StreamProvider.autoDispose.family<ItemRow?, String>(
@@ -90,6 +91,16 @@ class BookScreen extends ConsumerWidget {
                   ),
                 ),
               ),
+              // Before the chapters, since there can be hundreds of those.
+              if (item.seriesDisplay != null)
+                for (final name
+                    in ref
+                            .watch(
+                              namesProvider((item: item, by: Relation.series)),
+                            )
+                            .value ??
+                        const <String>[])
+                  _centered(SeriesSection(item, name, key: ValueKey(name))),
               if (chapters.isEmpty && !(details.value ?? false))
                 _centered(
                   SliverToBoxAdapter(
@@ -209,7 +220,7 @@ class _About extends ConsumerWidget {
         if (item.subtitle != null) Text(item.subtitle!, style: quiet),
         const SizedBox(height: Space.s2),
         if (item.authorDisplay != null)
-          Text(item.authorDisplay!, style: context.type.headline),
+          AuthorLinks(item, key: ValueKey(item.id)),
         const SizedBox(height: Space.s1),
         if (item.narratorDisplay != null)
           Text('Read by ${item.narratorDisplay}', style: quiet),

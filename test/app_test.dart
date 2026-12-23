@@ -70,13 +70,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
+  /// Waits for the planned books to arrive at the server in this order.
+  Future<void> onServer(WidgetTester tester, List<String> planned) async {
+    for (var i = 0; i < 20 && '${server.planned}' != '$planned'; i++) {
+      await settle(tester);
+    }
+    expect(server.planned, planned);
+    await settle(tester);
+  }
+
   Future<void> picture(WidgetTester tester, String name) async {
     if (_pictures == null) return;
     await settle(tester);
     // Decoded images only appear on a later frame.
     await tester.runAsync(() async {
       for (final e in find.byType(Image).evaluate()) {
-        await precacheImage((e.widget as Image).image, e);
+        // An image that started loading outside may never report back here.
+        await precacheImage(
+          (e.widget as Image).image,
+          e,
+        ).timeout(const Duration(seconds: 1), onTimeout: () {});
       }
     });
     await tester.pump();
@@ -434,6 +447,13 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
 
+    await tester.tap(find.bySemanticsLabel('Recommended').first);
+    await settle(tester, until: find.textContaining('Because you like'));
+    expect(find.text('Dracula'), findsNothing);
+    await picture(tester, 'desktop-recommended');
+    // The only other one is planned already.
+    expect(find.text('Because you like Science Fiction'), findsNothing);
+
     await tester.tap(find.bySemanticsLabel('Profile').first);
     await settle(tester, until: find.text('Day streak'));
     await settle(tester, until: find.text('417h'));
@@ -449,8 +469,7 @@ void main() {
     await tester.tap(find.byTooltip('More for Sapiens'));
     await settle(tester, until: find.text('Move up'));
     await tester.tap(find.text('Move up'));
-    await settle(tester);
-    expect(server.planned, ['hobbit', 'sapiens', 'martian']);
+    await onServer(tester, ['hobbit', 'sapiens', 'martian']);
     // Drag the first one below the second.
     final handle = find.byIcon(Symbols.drag_handle_rounded).first;
     final drag = await tester.startGesture(tester.getCenter(handle));
@@ -460,18 +479,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     await drag.up();
-    await settle(tester);
-    expect(server.planned, ['sapiens', 'hobbit', 'martian']);
+    await onServer(tester, ['sapiens', 'hobbit', 'martian']);
     expect(y('Sapiens'), lessThan(y('The Hobbit')));
     await tester.tap(find.byTooltip('More for The Hobbit'));
     await settle(tester, until: find.text('Remove from Planned'));
     await tester.tap(find.text('Remove from Planned'));
     await settle(tester, until: find.text('Undo'));
-    await settle(tester);
-    expect(server.planned, ['sapiens', 'martian']);
+    await onServer(tester, ['sapiens', 'martian']);
     await tester.tap(find.text('Undo'));
-    await settle(tester);
-    expect(server.planned, ['sapiens', 'hobbit', 'martian']);
+    await onServer(tester, ['sapiens', 'hobbit', 'martian']);
 
     await tester.tap(find.text('Completed').last);
     await settle(tester, until: find.byTooltip('Rating and note'));
@@ -499,8 +515,63 @@ void main() {
     await settle(tester, until: find.text('Add to Planned'));
     await tester.tap(find.text('Add to Planned'));
     await settle(tester, until: find.text('Planned'));
+    await onServer(tester, ['sapiens', 'hobbit', 'martian', 'dracula']);
+    await tester.tap(find.byTooltip('Back'));
     await settle(tester);
-    expect(server.planned.last, 'dracula');
+  });
+
+  appTest('goes from a book to its series and author', (tester) async {
+    server
+      ..addBook(
+        'dune3',
+        title: 'Children of Dune',
+        author: 'Frank Herbert',
+        series: [('Dune', '3')],
+      )
+      ..addBook(
+        'dune2',
+        title: 'Dune Messiah',
+        author: 'Frank Herbert, Second Writer',
+        series: [('Dune', '2')],
+      )
+      ..addBook(
+        'lake',
+        title: 'Soul Catcher',
+        author: 'Frank Herbert',
+        year: 1972,
+      )
+      ..addBook('no', title: 'Not His', author: 'Frank Herberts');
+    await open(tester, const Size(1280, 1100));
+    await signIn(tester);
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.text('All 3 books'));
+    double x(String title) => tester.getTopLeft(find.text(title)).dx;
+    expect(x('Dune Messiah'), lessThan(x('Children of Dune')));
+    expect(find.text('Book 1 · This book'), findsOneWidget);
+    await picture(tester, 'desktop-book-series');
+
+    await tester.tap(find.text('Dune Messiah'));
+    await settle(tester, until: find.text('Book 2 · This book'));
+    expect(find.text('Second Writer'), findsOneWidget);
+    await tester.tap(find.text('Frank Herbert'));
+    await settle(tester, until: find.text('Author · 4 books'));
+    expect(find.text('Soul Catcher'), findsOneWidget);
+    expect(find.text('Not His'), findsNothing);
+    await picture(tester, 'desktop-author');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    await tester.tap(find.text('All 3 books'));
+    await settle(tester, until: find.text('Series · 3 books'));
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    // A book without a series shows none.
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester, until: find.text('Emma'));
+    await tester.tap(find.text('Emma'));
+    await settle(tester, until: find.textContaining('chapters'));
+    expect(find.textContaining('This book'), findsNothing);
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
   });
@@ -511,6 +582,9 @@ void main() {
     await open(tester, const Size(390, 844));
     await signIn(tester, stayHome: true);
     await picture(tester, 'phone-home-large-text');
+    await tester.tap(find.text('For you'));
+    await settle(tester, until: find.textContaining('Because you like'));
+    await picture(tester, 'phone-recommended-large-text');
     await tester.tap(find.text('Profile'));
     await settle(tester, until: find.text('Day streak'));
     await picture(tester, 'phone-profile-large-text');
