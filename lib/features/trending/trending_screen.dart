@@ -133,7 +133,7 @@ class _TrendingScreenState extends ConsumerState<TrendingScreen> {
                   ],
                 ),
                 Text(
-                  'Popular on Audible in the US.'
+                  'Popular right now.'
                   '${found == null ? '' : ' ${_age(found.chart.fetchedAt)}'}',
                   style: context.type.subhead.copyWith(
                     color: context.colors.textSecondary,

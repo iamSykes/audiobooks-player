@@ -775,7 +775,8 @@ void main() {
     expect(audible.asked, isEmpty, reason: 'nobody looked at it yet');
     await tester.tap(find.bySemanticsLabel('Trending').first);
     await settle(tester, until: find.text('A Book From Elsewhere'));
-    expect(find.textContaining('Updated today'), findsOneWidget);
+    expect(find.text('Popular right now. Updated today.'), findsOneWidget);
+    expect(find.textContaining('Audible'), findsNothing);
 
     // One that is not here shows what it is, one that is here opens.
     await tester.tap(find.text('A Book From Elsewhere'));
