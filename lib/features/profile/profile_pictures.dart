@@ -59,6 +59,7 @@ class ProfilePictures extends ChangeNotifier {
   final _files = <ProfilePicture, File>{};
   Future<void>? _loading;
   Future<void> _syncing = Future.value();
+  Future<void> _saving = Future.value();
   DateTime? _checked;
   bool _closed = false;
 
@@ -180,11 +181,20 @@ class ProfilePictures extends ChangeNotifier {
     unawaited(sync());
   }
 
-  Future<void> _remove(ProfilePicture which) async {
+  /// One change to the files at a time: a picture may arrive from another
+  /// device while one is set here.
+  Future<void> _inTurn(Future<void> Function() work) {
+    final done = _saving.then((_) => work());
+    _saving = done.then((_) {}, onError: (_) {});
+    return done;
+  }
+
+  Future<void> _remove(ProfilePicture which) => _inTurn(() async {
+    if (_links[which] != null) return; // Set again in the meantime.
     _files.remove(which);
     if (!_closed) notifyListeners();
     await _deleteCopies(which);
-  }
+  });
 
   static Uri? _address(String link) {
     final uri = Uri.tryParse(link);
@@ -220,8 +230,7 @@ class ProfilePictures extends ChangeNotifier {
     for (final MapEntry(key: which, value: link) in {..._links}.entries) {
       try {
         final bytes = await _fetch(Uri.parse(link));
-        // It may have been changed in the meantime.
-        if (_links[which] == link) await _keep(which, bytes);
+        await _keep(which, link, bytes);
       } on _Problem catch (_) {
         _checked = null; // The copy stays. Try again next time.
       }
@@ -246,7 +255,7 @@ class ProfilePictures extends ChangeNotifier {
     try {
       final bytes = await _fetch(uri);
       await _change(which, link);
-      await _keep(which, bytes);
+      await _keep(which, link, bytes);
       return null;
     } on _Problem catch (e) {
       return e.message;
@@ -302,8 +311,16 @@ class ProfilePictures extends ChangeNotifier {
     }
   }
 
-  Future<void> _keep(ProfilePicture which, Uint8List bytes) async {
-    if (_closed) return;
+  Future<void> _keep(ProfilePicture which, String link, Uint8List bytes) =>
+      _inTurn(() => _write(which, link, bytes));
+
+  Future<void> _write(
+    ProfilePicture which,
+    String link,
+    Uint8List bytes,
+  ) async {
+    // It may have been changed in the meantime.
+    if (_closed || _links[which] != link) return;
     try {
       final old = _files[which];
       if (old != null &&

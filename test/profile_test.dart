@@ -252,6 +252,21 @@ void main() {
       expect(server.playlists, hasLength(1));
     });
 
+    test('a picture set while others still arrive is kept', () async {
+      final desktop = device(db, desktop: true);
+      final phone = device(otherDb, desktop: false);
+      for (var i = 0; i < 25; i++) {
+        expect(await desktop.set(avatar, '$site/pc$i'), isNull);
+        await desktop.idle;
+        await phone.sync(); // Goes on getting the picture.
+        expect(await phone.set(avatar, '$site/phone$i'), isNull);
+        expect(phone.link(avatar), '$site/phone$i');
+        expect(phone.file(avatar)!.existsSync(), isTrue);
+        await phone.idle;
+        await desktop.sync();
+      }
+    });
+
     test('text that is not ours does no harm', () async {
       final desktop = device(db, desktop: true);
       await desktop.set(avatar, '$site/1');
