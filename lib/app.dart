@@ -17,6 +17,7 @@ import 'features/player/player_keys.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/recommended/recommended_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/trending/trending_screen.dart';
 
 class AudiobooksApp extends ConsumerWidget {
   const AudiobooksApp({this.updateFailed = false, super.key});
@@ -101,17 +102,28 @@ class Shell extends ConsumerStatefulWidget {
 }
 
 class _ShellState extends ConsumerState<Shell> {
-  static const _library = 1, _recommended = 2, _profile = 4, _settings = 5;
+  static const _library = 1, _recommended = 2, _trending = 3;
+  static const _profile = 5, _settings = 6;
   static const _places = [
     (Symbols.home_rounded, 'Home'),
     (Symbols.library_books_rounded, 'Library'),
     (Symbols.auto_awesome_rounded, 'Recommended'),
+    (Symbols.trending_up_rounded, 'Trending'),
     (Symbols.download_rounded, 'Downloads'),
     (Symbols.person_rounded, 'Profile'),
     // On narrow windows this opens from the profile.
     (Symbols.settings_rounded, 'Settings'),
   ];
+
+  /// Phones have room for five tabs, so two places share one.
+  static const _tabs = [0, _library, _recommended, 4, _profile];
   int _index = 0;
+
+  /// Which of the two was open last.
+  int _discover = _recommended;
+
+  /// Audible is not contacted before someone wants to see it.
+  bool _wantsTrending = false;
   bool? _collapsed;
   late final AppLifecycleListener _lifecycle;
   PlayerKeys? _keys;
@@ -136,7 +148,14 @@ class _ShellState extends ConsumerState<Shell> {
     super.dispose();
   }
 
-  void _go(int index) => setState(() => _index = index);
+  void _go(int index) {
+    if (index == _trending && _index != index) TrendingScreen.refresh(ref);
+    setState(() {
+      _index = index;
+      if (index == _recommended || index == _trending) _discover = index;
+      if (index == _trending) _wantsTrending = true;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +166,7 @@ class _ShellState extends ConsumerState<Shell> {
         const HomeScreen(),
         const LibraryScreen(),
         RecommendedScreen(onBrowse: () => _go(_library)),
+        if (_wantsTrending) const TrendingScreen() else const SizedBox.shrink(),
         DownloadsScreen(onBrowse: () => _go(_library)),
         ProfileScreen(
           onBrowse: () => _go(_library),
@@ -161,6 +181,32 @@ class _ShellState extends ConsumerState<Shell> {
           bottom: false,
           child: Column(
             children: [
+              if (_index == _recommended || _index == _trending)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s5,
+                    Space.s3,
+                    Space.s5,
+                    0,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: Space.s2,
+                      runSpacing: Space.s2,
+                      children: [
+                        for (final i in const [_recommended, _trending])
+                          IntrinsicWidth(
+                            child: AppChip(
+                              label: _places[i].$2,
+                              selected: _index == i,
+                              onPressed: () => _go(i),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               Expanded(child: page),
               const MiniPlayer(),
             ],
@@ -172,13 +218,18 @@ class _ShellState extends ConsumerState<Shell> {
           child: NavigationBar(
             backgroundColor: context.colors.canvas,
             indicatorColor: context.colors.accentSoft,
-            selectedIndex: _index == _settings ? _profile : _index,
-            onDestinationSelected: _go,
+            selectedIndex: _tabs.indexOf(switch (_index) {
+              _settings => _profile,
+              _trending => _recommended,
+              final i => i,
+            }),
+            onDestinationSelected: (i) =>
+                _go(_tabs[i] == _recommended ? _discover : _tabs[i]),
             destinations: [
-              for (final (i, (icon, label)) in _places.take(_settings).indexed)
+              for (final i in _tabs)
                 NavigationDestination(
-                  icon: Icon(icon),
-                  label: i == _recommended ? 'For you' : label,
+                  icon: Icon(_places[i].$1),
+                  label: i == _recommended ? 'Discover' : _places[i].$2,
                 ),
             ],
           ),

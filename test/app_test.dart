@@ -13,6 +13,7 @@ import 'package:audiobooks/features/profile/profile_screen.dart';
 import 'package:audiobooks/features/settings/settings_screen.dart';
 import 'package:audiobooks/core/update/update_source.dart';
 import 'package:audiobooks/core/update/updater.dart';
+import 'package:audiobooks/features/trending/audible_charts.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_abs.dart';
+import 'support/fake_audible.dart';
 import 'support/fake_engine.dart';
 import 'support/sample_library.dart';
 
@@ -43,6 +45,7 @@ void main() {
   late Directory folder;
   late MemoryTokens tokens;
   UpdatePlatform? updates;
+  AudibleCharts? charts;
   late FakeEngine engine;
   final boundary = GlobalKey();
 
@@ -129,6 +132,8 @@ void main() {
           ),
           initialStateProvider.overrideWithValue((state: state, tokens: saved)),
           updatePlatformProvider.overrideWithValue(updates),
+          // Tests never contact the real Audible.
+          audibleChartsProvider.overrideWith((_) => charts!),
           exportFolderProvider.overrideWithValue(() async => folder),
         ],
         child: RepaintBoundary(key: boundary, child: const AudiobooksApp()),
@@ -747,15 +752,85 @@ void main() {
     await settle(tester);
   });
 
+  Future<FakeAudible> startAudible(WidgetTester tester) async {
+    final audible = (await tester.runAsync(FakeAudible.start))!
+      ..add('B000000001', 'Circe', 'Madeline Miller')
+      ..add('B000000002', 'A Book From Elsewhere', 'Some Writer')
+      ..add('B000000003', 'An Old Story', 'Another Writer')
+      ..pages['/charts/most-listened'] = ['B000000002', 'B000000001']
+      ..pages['/charts/best/history-audiobooks/18573518011'] = ['B000000003'];
+    charts = audible.charts();
+    addTearDown(() async {
+      charts!.close();
+      charts = null;
+      await audible.stop();
+    });
+    return audible;
+  }
+
+  appTest('shows what is trending on Audible', (tester) async {
+    final audible = await startAudible(tester);
+    await open(tester, const Size(1280, 900));
+    await signIn(tester, stayHome: true);
+    expect(audible.asked, isEmpty, reason: 'nobody looked at it yet');
+    await tester.tap(find.bySemanticsLabel('Trending').first);
+    await settle(tester, until: find.text('A Book From Elsewhere'));
+    expect(find.textContaining('Updated today'), findsOneWidget);
+
+    // One that is not here shows what it is, one that is here opens.
+    await tester.tap(find.text('A Book From Elsewhere'));
+    await settle(tester, until: find.text('Copy Audible link'));
+    expect(find.text('4.8 of 5 stars (1200 ratings)'), findsOneWidget);
+    expect(find.text('10 h 0 min'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await settle(tester);
+    await tester.tap(
+      find.bySemanticsLabel(
+        'Number 2, Circe, by Madeline Miller, in your library',
+      ),
+    );
+    await settle(tester, until: find.textContaining('chapters'));
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+
+    // This list does not work at first.
+    await tester.tap(find.text('Bestselling'));
+    await settle(tester, until: find.text('Try again'));
+    await tester.tap(find.text('All genres'));
+    await settle(tester, until: find.text('History'));
+    await tester.tap(find.text('History'));
+    await settle(tester, until: find.text('An Old Story'));
+    await tester.tap(find.text('New releases'));
+    await settle(tester, until: find.text('Try again'));
+    expect(find.text('History'), findsNothing);
+  });
+
   appTest('home and profile on a phone, with large text', (tester) async {
+    await startAudible(tester);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await open(tester, const Size(390, 844));
     await signIn(tester, stayHome: true);
     await picture(tester, 'phone-home-large-text');
-    await tester.tap(find.text('For you'));
+    await tester.tap(find.text('Discover'));
     await settle(tester, until: find.textContaining('Because you like'));
     await picture(tester, 'phone-recommended-large-text');
+    await tester.tap(find.text('Trending'));
+    await settle(tester, until: find.text('A Book From Elsewhere'));
+    await picture(tester, 'phone-trending-large-text');
+    await tester.ensureVisible(find.text('A Book From Elsewhere'));
+    await settle(tester);
+    await tester.tap(find.text('A Book From Elsewhere'));
+    await settle(tester, until: find.text('Copy Audible link'));
+    await picture(tester, 'phone-trending-details-large-text');
+    await tester.ensureVisible(find.text('Close'));
+    await tester.tap(find.text('Close'));
+    await settle(tester);
+    // The tab remembers which of its two pages was open.
+    await tester.tap(find.text('Home').last);
+    await settle(tester);
+    await tester.tap(find.text('Discover'));
+    await settle(tester, until: find.text('A Book From Elsewhere'));
     await tester.tap(find.text('Profile'));
     await settle(tester, until: find.text('Day streak'));
     await picture(tester, 'phone-profile-large-text');
