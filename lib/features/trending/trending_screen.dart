@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../library/library_queries.dart';
 import '../library/library_screen.dart';
 import 'audible_charts.dart';
 
@@ -35,6 +36,18 @@ final _chartProvider = FutureProvider.autoDispose
       );
     }, retry: (_, _) => null);
 
+const _asListKey = 'trending_as_list';
+
+/// Lines instead of covers side by side. Kept on this device.
+final _asListProvider = StreamProvider<bool>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(_asListKey)
+          .map((value) => value == '1') ??
+      const Stream.empty(),
+);
+
 /// What is popular on Audible right now.
 class TrendingScreen extends ConsumerStatefulWidget {
   const TrendingScreen({super.key});
@@ -59,6 +72,7 @@ class _TrendingScreenState extends ConsumerState<TrendingScreen> {
     if (session == null) return const SizedBox.shrink();
     final loaded = ref.watch(_chartProvider(_choice));
     final found = loaded.value;
+    final asList = ref.watch(_asListProvider).value ?? false;
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = EdgeInsets.symmetric(horizontal: compact ? Space.s5 : 28);
     final lists = [
@@ -102,6 +116,20 @@ class _TrendingScreenState extends ConsumerState<TrendingScreen> {
                       ),
                     ),
                     OfflineLabel(session),
+                    IconButton(
+                      tooltip: asList ? 'Show as covers' : 'Show as list',
+                      onPressed: () => unawaited(
+                        session.progress.store.saveSetting(
+                          _asListKey,
+                          asList ? '0' : '1',
+                        ),
+                      ),
+                      icon: Icon(
+                        asList
+                            ? Symbols.grid_view_rounded
+                            : Symbols.view_list_rounded,
+                      ),
+                    ),
                   ],
                 ),
                 Text(
@@ -135,28 +163,40 @@ class _TrendingScreenState extends ConsumerState<TrendingScreen> {
         if (found != null)
           SliverPadding(
             padding: side,
-            sliver: BookGrid(
-              compact: compact,
-              count: found.chart.books.length,
-              itemBuilder: (_, i) {
-                final book = found.chart.books[i];
-                return _ChartTile(
-                  book,
-                  key: ValueKey(book.asin),
-                  ranked: _list.ranked,
-                  itemId: found.owned[book.asin],
-                );
-              },
-            ),
+            sliver: asList
+                ? SliverList.builder(
+                    itemCount: found.chart.books.length,
+                    itemBuilder: (_, i) {
+                      final book = found.chart.books[i];
+                      return _ChartRow(
+                        book,
+                        key: ValueKey(book.asin),
+                        ranked: _list.ranked,
+                        itemId: found.owned[book.asin],
+                      );
+                    },
+                  )
+                : BookGrid(
+                    compact: compact,
+                    count: found.chart.books.length,
+                    itemBuilder: (_, i) {
+                      final book = found.chart.books[i];
+                      return _ChartTile(
+                        book,
+                        key: ValueKey(book.asin),
+                        ranked: _list.ranked,
+                        itemId: found.owned[book.asin],
+                      );
+                    },
+                  ),
           )
         else
           SliverFillRemaining(
             hasScrollBody: false,
             child: loaded.isLoading
-                ? const EmptyState('Getting the list from Audible…')
+                ? const EmptyState('Loading…')
                 : EmptyState(
-                    'The list could not be loaded from Audible. Check your '
-                    'connection.',
+                    'The list could not be loaded. Check your connection.',
                     action: 'Try again',
                     onAction: () => ref.invalidate(_chartProvider(_choice)),
                   ),
@@ -193,16 +233,8 @@ class _ChartTile extends StatelessWidget {
     child: Pressable(
       radius: Corner.coverGrid,
       color: Colors.transparent,
-      label: [
-        if (ranked) 'Number ${book.place}',
-        book.title,
-        if (book.authors.isNotEmpty) 'by ${book.authors.join(', ')}',
-        if (itemId != null) 'in your library',
-      ].join(', '),
-      onPressed: () => switch (itemId) {
-        final id? => openBook(context, id),
-        null => _showDetails(context, book),
-      },
+      label: _spoken(book, ranked: ranked, owned: itemId != null),
+      onPressed: () => _open(context, book, itemId),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -261,6 +293,109 @@ class _ChartTile extends StatelessWidget {
     ),
   );
 }
+
+/// One line of the list view.
+class _ChartRow extends StatelessWidget {
+  const _ChartRow(
+    this.book, {
+    required this.ranked,
+    required this.itemId,
+    super.key,
+  });
+
+  final ChartBook book;
+  final bool ranked;
+
+  /// The same book in the library.
+  final String? itemId;
+
+  @override
+  Widget build(BuildContext context) {
+    final quiet = context.type.caption.copyWith(
+      color: context.colors.textSecondary,
+    );
+    final facts = [
+      if (book.rating case final r? when book.ratings > 0)
+        '${r.toStringAsFixed(1)} stars',
+      if (book.minutes > 0) '${book.minutes ~/ 60} h ${book.minutes % 60} min',
+    ].join(' · ');
+    return Pressable(
+      radius: Corner.coverGrid,
+      color: Colors.transparent,
+      label: _spoken(book, ranked: ranked, owned: itemId != null),
+      onPressed: () => _open(context, book, itemId),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.s2),
+        child: Row(
+          children: [
+            if (ranked)
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 32),
+                child: Padding(
+                  padding: const EdgeInsets.only(right: Space.s2),
+                  child: Text(
+                    '${book.place}',
+                    textAlign: TextAlign.center,
+                    style: context.type.callout.copyWith(
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            SizedBox(width: 64, child: _ChartCover(book)),
+            const SizedBox(width: Space.s4),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    book.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.subhead.copyWith(
+                      fontVariations: const [FontVariation('wght', 600)],
+                    ),
+                  ),
+                  Text(
+                    book.authors.isEmpty
+                        ? 'Unknown author'
+                        : book.authors.join(', '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: quiet,
+                  ),
+                  if (facts.isNotEmpty) Text(facts, style: quiet),
+                ],
+              ),
+            ),
+            if (itemId != null)
+              Padding(
+                padding: const EdgeInsets.only(left: Space.s3),
+                child: Icon(
+                  Symbols.library_add_check_rounded,
+                  size: 20,
+                  color: context.colors.accent,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _spoken(ChartBook book, {required bool ranked, required bool owned}) => [
+  if (ranked) 'Number ${book.place}',
+  book.title,
+  if (book.authors.isNotEmpty) 'by ${book.authors.join(', ')}',
+  if (owned) 'in your library',
+].join(', ');
+
+void _open(BuildContext context, ChartBook book, String? itemId) =>
+    switch (itemId) {
+      final id? => openBook(context, id),
+      null => _showDetails(context, book),
+    };
 
 class _Badge extends StatelessWidget {
   const _Badge({required this.color, required this.child});

@@ -793,6 +793,23 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
 
+    // As a list, which it still is the next time.
+    await tester.tap(find.byTooltip('Show as list'));
+    await settle(tester, until: find.byTooltip('Show as covers'));
+    expect(find.text('4.8 stars · 10 h 0 min'), findsNWidgets(2));
+    await picture(tester, 'desktop-trending-list');
+    await tester.tap(find.bySemanticsLabel('Home').first);
+    await settle(tester);
+    await tester.tap(find.bySemanticsLabel('Trending').first);
+    await settle(tester, until: find.byTooltip('Show as covers'));
+    await tester.tap(find.text('A Book From Elsewhere'));
+    await settle(tester, until: find.text('Copy Audible link'));
+    await tester.tap(find.text('Close'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Show as covers'));
+    await settle(tester, until: find.byTooltip('Show as list'));
+    expect(find.textContaining('4.8 stars'), findsNothing);
+
     // This list does not work at first.
     await tester.tap(find.text('Bestselling'));
     await settle(tester, until: find.text('Try again'));
@@ -818,6 +835,9 @@ void main() {
     await tester.tap(find.text('Trending'));
     await settle(tester, until: find.text('A Book From Elsewhere'));
     await picture(tester, 'phone-trending-large-text');
+    await tester.tap(find.byTooltip('Show as list'));
+    await settle(tester, until: find.byTooltip('Show as covers'));
+    await picture(tester, 'phone-trending-list-large-text');
     await tester.ensureVisible(find.text('A Book From Elsewhere'));
     await settle(tester);
     await tester.tap(find.text('A Book From Elsewhere'));
