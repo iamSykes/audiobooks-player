@@ -49,6 +49,7 @@ class Session {
     );
     stats = StatsSync(client, db);
     pictures = ProfilePictures(
+      client,
       progress.store,
       Directory(p.join(downloadFolder.parent.path, 'profile')),
     );
@@ -90,7 +91,11 @@ class Session {
       // Anything saved while offline can go out now.
       onConnected: () {
         unawaited(progress.push());
+        unawaited(pictures.sync());
         downloads.retryNow();
+      },
+      onPlaylist: (name) {
+        if (name == ProfilePictures.listName) unawaited(pictures.sync());
       },
     );
     live.connected.addListener(_connectionChanged);
@@ -128,6 +133,7 @@ class Session {
     if (signInExpired.value) return;
     unawaited(progress.push());
     unawaited(sync.syncAll());
+    unawaited(pictures.sync());
     live.start();
   }
 
@@ -176,6 +182,7 @@ class Session {
     client.close();
     await stopped;
     await counted;
+    await pictures.idle;
     await queries.close();
     await db.close();
   }

@@ -620,10 +620,43 @@ void main() {
     expect(first.readAsBytesSync(), red);
     await picture(tester, 'desktop-profile-pictures');
 
+    // Another device removes the banner while this one is running.
+    final list = server.playlists.singleWhere(
+      (l) => l['name'] == ProfilePictures.listName,
+    );
+    final saved = jsonDecode(list['description'] as String) as Map;
+    expect((saved['avatar'] as Map)['link'], '$site/me.png');
+    expect(pictures.file(ProfilePicture.banner), isNotNull);
+    final (banner: was) = (banner: Map.of(saved['banner'] as Map));
+    saved['banner'] = {'link': '', 'changed': (was['changed'] as int) + 1};
+    list['description'] = jsonEncode(saved);
+    server.emit('playlist_updated', list);
+    for (
+      var i = 0;
+      i < 10 && pictures.file(ProfilePicture.banner) != null;
+      i++
+    ) {
+      await settle(tester);
+    }
+    expect(pictures.file(ProfilePicture.banner), isNull);
+    // And puts it back.
+    saved['banner'] = {...was, 'changed': (was['changed'] as int) + 2};
+    list['description'] = jsonEncode(saved);
+    server.emit('playlist_updated', list);
+    for (
+      var i = 0;
+      i < 10 && pictures.file(ProfilePicture.banner) == null;
+      i++
+    ) {
+      await settle(tester);
+    }
+    expect(pictures.file(ProfilePicture.banner), isNotNull);
+
     // Next time, the picture at the address is another one.
     photo = 'blue';
     await tester.runAsync(() async {
       final again = ProfilePictures(
+        container(tester).read(sessionProvider)!.client,
         container(tester).read(sessionProvider)!.progress.store,
         first.parent,
       );
@@ -634,6 +667,7 @@ void main() {
       // Offline, the last copy stays.
       await web.close(force: true);
       final offline = ProfilePictures(
+        container(tester).read(sessionProvider)!.client,
         container(tester).read(sessionProvider)!.progress.store,
         first.parent,
       );

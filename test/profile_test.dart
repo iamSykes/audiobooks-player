@@ -1,6 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:audiobooks/core/api/abs_client.dart';
 import 'package:audiobooks/core/db/database.dart';
 import 'package:audiobooks/features/library/library_queries.dart';
+import 'package:audiobooks/features/profile/profile_pictures.dart';
 import 'package:audiobooks/features/profile/profile_queries.dart';
 import 'package:audiobooks/sync/library_store.dart';
 import 'package:audiobooks/sync/library_sync.dart';
@@ -11,6 +16,11 @@ import 'package:audiobooks/sync/stats_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_abs.dart' hide Json;
+
+/// The smallest picture there is.
+const _dot =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA'
+    'WjR9awAAAABJRU5ErkJggg==';
 
 void main() {
   late FakeAbs server;
@@ -142,6 +152,120 @@ void main() {
       expect(await sync.push(), isTrue);
       expect(server.planned, ['a']);
       expect(server.playlists, hasLength(1));
+    });
+  });
+
+  group('profile pictures', () {
+    late HttpServer web;
+    late Directory folder;
+    late AppDatabase otherDb;
+    late String site;
+    final made = <ProfilePictures>[];
+
+    setUp(() async {
+      folder = await Directory.systemTemp.createTemp('pictures_test');
+      otherDb = AppDatabase.memory();
+      web = await HttpServer.bind('127.0.0.1', 0);
+      site = 'http://127.0.0.1:${web.port}';
+      web.listen((r) {
+        r.response.add(base64Decode(_dot));
+        unawaited(r.response.close());
+      });
+    });
+    tearDown(() async {
+      for (final p in made) {
+        await p.idle;
+        p.dispose();
+      }
+      made.clear();
+      await web.close(force: true);
+      await otherDb.close();
+      await folder.delete(recursive: true);
+    });
+
+    ProfilePictures device(AppDatabase db, {required bool desktop}) {
+      final pictures = ProfilePictures(
+        client,
+        ProgressStore(db),
+        Directory('${folder.path}/$desktop'),
+        desktop: desktop,
+      );
+      made.add(pictures);
+      return pictures;
+    }
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 100 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+    }
+
+    const avatar = ProfilePicture.avatar, banner = ProfilePicture.banner;
+
+    test('links from before go from the desktop to the phone', () async {
+      await ProgressStore(db).saveSetting('profile_avatar_link', '$site/pc');
+      final old = ProgressStore(otherDb);
+      await old.saveSetting('profile_avatar_link', '$site/phone');
+      await old.saveSetting('profile_banner_link', '$site/wide');
+      // Even if the phone is the first to send its own.
+      final phone = device(otherDb, desktop: false);
+      await phone.sync();
+      final desktop = device(db, desktop: true);
+      await desktop.sync();
+      await phone.sync();
+      for (final p in [desktop, phone]) {
+        expect(p.link(avatar), '$site/pc');
+        expect(p.link(banner), '$site/wide');
+        await until(() => p.file(avatar) != null && p.file(banner) != null);
+      }
+      expect(server.playlists, hasLength(1));
+      expect(server.playlists.single['items'], isEmpty);
+    });
+
+    test('the latest change wins, also one made offline', () async {
+      final desktop = device(db, desktop: true);
+      final phone = device(otherDb, desktop: false);
+      await desktop.sync();
+      expect(server.playlists, isEmpty); // Nothing to keep yet.
+      expect(await desktop.set(avatar, '$site/1'), isNull);
+      await desktop.idle;
+      await phone.sync();
+      expect(phone.link(avatar), '$site/1');
+
+      server.offline = true;
+      expect(await phone.set(avatar, '$site/2'), isNull);
+      expect(await phone.set(banner, '$site/b'), isNull);
+      await phone.idle;
+      server.offline = false;
+      await phone.sync();
+      await desktop.sync();
+      expect(desktop.link(avatar), '$site/2');
+      expect(desktop.link(banner), '$site/b');
+
+      expect(await desktop.set(avatar, ''), isNull);
+      await desktop.idle;
+      await phone.sync();
+      expect(phone.link(avatar), '');
+      expect(phone.file(avatar), isNull);
+      expect(phone.link(banner), '$site/b');
+      expect(server.playlists, hasLength(1));
+    });
+
+    test('text that is not ours does no harm', () async {
+      final desktop = device(db, desktop: true);
+      await desktop.set(avatar, '$site/1');
+      await desktop.idle;
+      for (final text in [
+        'My list',
+        '[1]',
+        '{"avatar":{"link":"file:///c:/x","changed":99999999999999}}',
+      ]) {
+        server.playlists.single['description'] = text;
+        await desktop.sync();
+        expect(desktop.link(avatar), '$site/1');
+        expect(server.playlists.single['description'], contains('$site/1'));
+      }
     });
   });
 

@@ -12,7 +12,7 @@ import 'library_sync.dart';
 /// Events can be missed while disconnected, so every reconnection also asks
 /// for a normal sync.
 class LiveUpdates {
-  LiveUpdates(this._client, this._sync, {this.onConnected});
+  LiveUpdates(this._client, this._sync, {this.onConnected, this.onPlaylist});
 
   static const _events = [
     'item_added',
@@ -36,6 +36,9 @@ class LiveUpdates {
   final AbsClient _client;
   final LibrarySync _sync;
   final void Function()? onConnected;
+
+  /// Told the name of each playlist that was added, changed or removed.
+  final void Function(Object? name)? onPlaylist;
   final connected = ValueNotifier(false);
   io.Socket? _socket;
   bool _wasConnected = false;
@@ -77,6 +80,9 @@ class LiveUpdates {
   }
 
   Future<void> _apply(String name, Object? data) async {
+    if (!_disposed && name.startsWith('playlist_') && data is Map) {
+      onPlaylist?.call(data['name']);
+    }
     try {
       await _sync.applyEvent(name, data);
     } on ApiException catch (_) {

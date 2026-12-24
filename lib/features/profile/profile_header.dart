@@ -216,7 +216,8 @@ class _PicturesSheetState extends State<_PicturesSheet> {
           const SizedBox(height: Space.s1),
           Text(
             'Paste the web address of each picture. When the picture there '
-            'changes, it changes here too. Saved on this device only.',
+            'changes, it changes here too. Your other devices get the same '
+            'pictures.',
             style: quiet,
           ),
           const SizedBox(height: Space.s4),

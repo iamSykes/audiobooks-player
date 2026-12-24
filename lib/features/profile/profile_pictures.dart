@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' as ui;
 
@@ -7,6 +9,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/api/abs_client.dart';
+import '../../core/api/api_exception.dart';
 import '../../core/api/http.dart';
 import '../../sync/progress_store.dart';
 
@@ -15,10 +19,21 @@ enum ProfilePicture { avatar, banner }
 /// The picture and banner on the profile. Each comes from a web address, and a
 /// copy is kept so that it also shows offline.
 ///
-/// The server has nowhere to keep these addresses, so they stay on this device.
+/// The server has no place meant for these addresses. They are kept in the
+/// description of an empty private playlist, which all devices of this user can
+/// read and nobody else. For each picture, the latest change wins.
 class ProfilePictures extends ChangeNotifier {
-  ProfilePictures(this._store, this._folder, {Dio? dio})
-    : _dio = dio ?? createDio();
+  ProfilePictures(
+    this._client,
+    this._store,
+    this._folder, {
+    Dio? dio,
+    bool? desktop,
+  }) : _dio = dio ?? createDio(),
+       _undated = desktop ?? Platform.isWindows ? 2 : 1;
+
+  /// The name of the playlist that holds the addresses.
+  static const listName = 'Audiobooks Profile';
 
   static const _mostBytes = 15 * 1024 * 1024;
   static const _mostTime = Duration(seconds: 30);
@@ -26,6 +41,11 @@ class ProfilePictures extends ChangeNotifier {
   /// How long a copy counts as up to date.
   static const _fresh = Duration(hours: 1);
 
+  /// The time given to addresses from before they were synced. Those set on the
+  /// desktop win over those set on a phone.
+  final int _undated;
+
+  final AbsClient _client;
   final ProgressStore _store;
   final Directory _folder;
 
@@ -33,8 +53,12 @@ class ProfilePictures extends ChangeNotifier {
   final Dio _dio;
 
   final _links = <ProfilePicture, String>{};
+
+  /// When each address was last changed, or removed.
+  final _changed = <ProfilePicture, int>{};
   final _files = <ProfilePicture, File>{};
   Future<void>? _loading;
+  Future<void> _syncing = Future.value();
   DateTime? _checked;
   bool _closed = false;
 
@@ -42,18 +66,133 @@ class ProfilePictures extends ChangeNotifier {
   File? file(ProfilePicture which) => _files[which];
 
   static String _key(ProfilePicture which) => 'profile_${which.name}_link';
+  static String _timeKey(ProfilePicture which) =>
+      'profile_${which.name}_changed';
 
   Future<void> load() => _loading ??= _load();
 
   Future<void> _load() async {
     for (final which in ProfilePicture.values) {
       final link = await _store.setting(_key(which)) ?? '';
+      final changed = int.tryParse(await _store.setting(_timeKey(which)) ?? '');
+      if (changed != null) {
+        _changed[which] = changed;
+      } else if (link.isNotEmpty) {
+        _changed[which] = _undated;
+      }
       if (link.isEmpty) continue;
       _links[which] = link;
       final copies = await _copies(which);
       if (copies.isNotEmpty) _files[which] = copies.last;
     }
     if (!_closed) notifyListeners();
+  }
+
+  /// Brings the addresses here and on the server in line. Completes quietly if
+  /// the server cannot be reached; the next time makes up for it.
+  Future<void> sync() => _syncing = _syncing.then((_) => _sync());
+
+  /// Completes when no sync is running.
+  Future<void> get idle => _syncing;
+
+  Future<void> _sync() async {
+    if (_closed) return;
+    try {
+      await load();
+      final libraries = [
+        for (final l in await _client.libraries()) l['id'] as String,
+      ];
+      final lists = <Json>[
+        for (final id in libraries)
+          for (final list in await _client.playlists(id))
+            if (list['name'] == listName) list,
+      ]..sort((a, b) => '${a['id']}'.compareTo('${b['id']}'));
+      // There are two if two devices made one at the same time.
+      for (final list in lists) {
+        await _adopt(list['description']);
+      }
+      if (_closed || _changed.isEmpty || libraries.isEmpty) return;
+      final text = jsonEncode({
+        for (final which in ProfilePicture.values)
+          if (_changed[which] case final changed?)
+            which.name: {'link': link(which), 'changed': changed},
+      });
+      if (lists.isEmpty) {
+        await _client.createPlaylist(
+          libraries.first,
+          listName,
+          const [],
+          description: text,
+        );
+      } else if (lists.first['description'] != text) {
+        await _client.describePlaylist(lists.first['id'] as String, text);
+      }
+    } on ApiException catch (_) {}
+  }
+
+  /// Takes over what was changed later on another device.
+  Future<void> _adopt(Object? description) async {
+    final Object? all;
+    try {
+      all = jsonDecode('$description');
+    } on FormatException {
+      return; // Someone wrote something else there.
+    }
+    if (all is! Map) return;
+    var fetch = false;
+    for (final which in ProfilePicture.values) {
+      if (all[which.name]
+          case {'link': final String theirs, 'changed': final int changed}
+          when theirs.isEmpty || _address(theirs) != null) {
+        final before = _changed[which] ?? 0;
+        // Of two changes at the same time, the one on the server stays.
+        if (_closed ||
+            changed < before ||
+            (changed == before && theirs == link(which))) {
+          continue;
+        }
+        final same = theirs == link(which);
+        await _save(which, theirs, changed);
+        if (same) continue;
+        if (theirs.isEmpty) {
+          await _remove(which);
+        } else {
+          fetch = true;
+        }
+      }
+    }
+    if (!fetch) return;
+    _checked = null;
+    unawaited(refresh());
+  }
+
+  Future<void> _save(ProfilePicture which, String link, int changed) async {
+    _links[which] = link;
+    if (link.isEmpty) _links.remove(which);
+    _changed[which] = changed;
+    await _store.saveSettings({_key(which): link, _timeKey(which): '$changed'});
+  }
+
+  /// Saves a change made here, and sends it.
+  Future<void> _change(ProfilePicture which, String link) async {
+    final now = _client.clock.now();
+    await _save(which, link, max(now, (_changed[which] ?? 0) + 1));
+    unawaited(sync());
+  }
+
+  Future<void> _remove(ProfilePicture which) async {
+    _files.remove(which);
+    if (!_closed) notifyListeners();
+    await _deleteCopies(which);
+  }
+
+  static Uri? _address(String link) {
+    final uri = Uri.tryParse(link);
+    return uri == null ||
+            uri.host.isEmpty ||
+            (uri.scheme != 'https' && uri.scheme != 'http')
+        ? null
+        : uri;
   }
 
   /// Oldest first.
@@ -95,24 +234,18 @@ class ProfilePictures extends ChangeNotifier {
     await load();
     var link = text.trim();
     if (link.isEmpty) {
-      await _store.saveSetting(_key(which), '');
-      _links.remove(which);
-      _files.remove(which);
-      if (!_closed) notifyListeners();
-      await _deleteCopies(which);
+      await _change(which, '');
+      await _remove(which);
       return null;
     }
     if (!link.contains('://')) link = 'https://$link';
-    final uri = Uri.tryParse(link);
-    if (uri == null ||
-        uri.host.isEmpty ||
-        (uri.scheme != 'https' && uri.scheme != 'http')) {
+    final uri = _address(link);
+    if (uri == null) {
       return 'Enter a web address that starts with https://';
     }
     try {
       final bytes = await _fetch(uri);
-      await _store.saveSetting(_key(which), link);
-      _links[which] = link;
+      await _change(which, link);
       await _keep(which, bytes);
       return null;
     } on _Problem catch (e) {

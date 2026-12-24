@@ -89,6 +89,7 @@ class FakeAbs {
         'id': 'playlist-${requests.length}',
         'name': body['name'],
         'libraryId': body['libraryId'],
+        'description': body['description'],
         'items': _playlistItems(ids),
       });
       emit('playlist_added', playlists.last);
@@ -98,6 +99,13 @@ class FakeAbs {
     if (playlist == null) return (404, null);
     final old = _bookIds(playlist['items']);
     if (action != null && ids.isEmpty) return (400, null);
+    if (action == null && ids.isEmpty) {
+      if (body['description'] case final String text when text.isNotEmpty) {
+        playlist['description'] = text;
+        emit('playlist_updated', playlist);
+      }
+      return (200, playlist);
+    }
     if (action == null && ids.length != old.length) return (400, null);
     final next = switch (action) {
       'batch/add' => {...old, ...ids}.toList(),

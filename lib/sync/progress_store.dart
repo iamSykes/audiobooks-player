@@ -80,6 +80,14 @@ class ProgressStore {
       .into(db.kv)
       .insertOnConflictUpdate(KvCompanion.insert(key: key, value: value));
 
+  /// Saves all of them or none.
+  Future<void> saveSettings(Map<String, String> values) => db.batch(
+    (b) => b.insertAllOnConflictUpdate(db.kv, [
+      for (final MapEntry(:key, :value) in values.entries)
+        KvCompanion.insert(key: key, value: value),
+    ]),
+  );
+
   Future<ProgressRow?> progress(String itemId) => (db.select(
     db.progress,
   )..where((p) => p.itemId.equals(itemId))).getSingleOrNull();

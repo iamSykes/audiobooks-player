@@ -201,8 +201,9 @@ class AbsClient {
   Future<String> createPlaylist(
     String libraryId,
     String name,
-    List<String> itemIds,
-  ) async =>
+    List<String> itemIds, {
+    String? description,
+  }) async =>
       _map(
             await _send(
               'POST',
@@ -210,6 +211,7 @@ class AbsClient {
               data: {
                 'libraryId': libraryId,
                 'name': name,
+                'description': ?description,
                 'items': _entries(itemIds),
               },
             ),
@@ -235,6 +237,13 @@ class AbsClient {
     'PATCH',
     '/api/playlists/${_id(id)}',
     data: {'items': _entries(itemIds)},
+  );
+
+  /// The server ignores an empty [description].
+  Future<void> describePlaylist(String id, String description) => _send(
+    'PATCH',
+    '/api/playlists/${_id(id)}',
+    data: {'description': description},
   );
 
   /// Time listened in total and per day.
