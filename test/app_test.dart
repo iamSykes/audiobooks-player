@@ -425,6 +425,14 @@ void main() {
     await tester.tap(tabs.hitTestable());
     await settle(tester, until: find.textContaining('5:51:00'));
     expect(server.bookmarks.single['time'], 21060);
+    await tester.tap(find.text('History').hitTestable());
+    await settle(tester);
+    await tester.tap(find.text('Queue').hitTestable());
+    await settle(tester);
+    await tester.tap(find.text('Chapters').hitTestable());
+    await settle(tester, until: find.text('Chapter 13'));
+    await tester.tap(tabs.hitTestable());
+    await settle(tester, until: find.textContaining('5:51:00'));
     await tester.tap(find.text('Chapters').hitTestable());
     await settle(tester, until: find.text('Chapter 13'));
     await tester.tap(find.text('Chapter 13').last);

@@ -12,12 +12,19 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
+import '../library/library_queries.dart';
 import '../library/library_screen.dart' show openBook;
 import 'car_mode_screen.dart';
 import 'cover_palette.dart';
 import 'mini_player.dart';
 import 'player_controls.dart';
 import 'player_route.dart';
+
+final _bookBookmarksProvider = StreamProvider.autoDispose
+    .family<List<BookmarkRow>, String>(
+      (ref, itemId) =>
+          ref.watch(queriesProvider)?.bookmarks(itemId) ?? const Stream.empty(),
+    );
 
 Future<void> openNowPlaying(BuildContext context) {
   final still = MediaQuery.disableAnimationsOf(context);
@@ -215,8 +222,6 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
   final _top = GlobalKey(), _tabs = GlobalKey();
   _PlayerTab _tab = _PlayerTab.chapters;
   bool? _drawerOpen;
-  String? _bookId;
-  Stream<List<BookmarkRow>>? _saved;
 
   @override
   void dispose() {
@@ -277,10 +282,8 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
   @override
   Widget build(BuildContext context) {
     final player = widget.player, book = widget.book;
-    if (_bookId != book.item.id) {
-      _bookId = book.item.id;
-      _saved = ref.read(sessionProvider)?.queries.bookmarks(book.item.id);
-    }
+    final bookmarks =
+        ref.watch(_bookBookmarksProvider(book.item.id)).value ?? const [];
     final width = MediaQuery.sizeOf(context).width;
     final canDrawer = width >= 1100;
     final showDrawer = canDrawer && (_drawerOpen ?? true);
@@ -390,7 +393,8 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                               SliverPadding(
                                 padding: side.copyWith(bottom: Space.s8),
                                 sliver: switch (_tab) {
-                                  _PlayerTab.bookmarks => _bookmarkList(player),
+                                  _PlayerTab.bookmarks =>
+                                    _bookmarkList(player, bookmarks),
                                   _PlayerTab.history => SliverToBoxAdapter(
                                     child: SizedBox(
                                       height: 360,
@@ -409,25 +413,17 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                                       ),
                                     ),
                                   ),
-                                  _PlayerTab.chapters =>
-                                    StreamBuilder<List<BookmarkRow>>(
-                                      stream: _saved,
-                                      builder: (context, snap) =>
-                                          ValueListenableBuilder(
-                                            valueListenable: player.position,
-                                            builder: (context, _, _) =>
-                                                _ChapterList(
-                                                  player: player,
-                                                  book: book,
-                                                  current: player.chapter,
-                                                  bookmarks:
-                                                      snap.data ?? const [],
-                                                  rowHeight:
-                                                      PlayerLists.rowHeight,
-                                                  onChosen: _chosen,
-                                                ),
-                                          ),
+                                  _PlayerTab.chapters => ValueListenableBuilder(
+                                    valueListenable: player.position,
+                                    builder: (context, _, _) => _ChapterList(
+                                      player: player,
+                                      book: book,
+                                      current: player.chapter,
+                                      bookmarks: bookmarks,
+                                      rowHeight: PlayerLists.rowHeight,
+                                      onChosen: _chosen,
                                     ),
+                                  ),
                                 },
                               ),
                             ],
@@ -449,7 +445,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                   ),
                   padding: const EdgeInsets.all(Space.s4),
                   decoration: BoxDecoration(
-                    color: const Color(0x28000000),
+                    color: const Color(0x520E1117),
                     borderRadius: BorderRadius.circular(Corner.card),
                     border: Border.all(color: Colors.white12),
                   ),
@@ -462,20 +458,17 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
     );
   }
 
-  Widget _bookmarkList(BookPlayer player) => StreamBuilder(
-    stream: _saved,
-    builder: (context, snapshot) {
-      final saved = snapshot.data ?? const [];
-      if (saved.isEmpty) {
-        return const SliverToBoxAdapter(
-          child: SizedBox(
-            height: 200,
-            child: EmptyState('No bookmarks in this book yet.'),
-          ),
-        );
-      }
-      return SliverMainAxisGroup(
-        slivers: [
+  Widget _bookmarkList(BookPlayer player, List<BookmarkRow> saved) {
+    if (saved.isEmpty) {
+      return const SliverToBoxAdapter(
+        child: SizedBox(
+          height: 200,
+          child: EmptyState('No bookmarks in this book yet.'),
+        ),
+      );
+    }
+    return SliverMainAxisGroup(
+      slivers: [
           SliverToBoxAdapter(
             child: Align(
               alignment: Alignment.centerRight,
@@ -498,8 +491,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
           ),
         ],
       );
-    },
-  );
+  }
 }
 
 class _BigCover extends StatelessWidget {
@@ -878,7 +870,6 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
   String? _bookId;
   String _bookmarkQuery = '';
   final _bookmarkSearch = TextEditingController();
-  Stream<List<BookmarkRow>>? _saved;
 
   @override
   void dispose() {
@@ -895,8 +886,9 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
       _bookId = book.item.id;
       _bookmarkQuery = '';
       _bookmarkSearch.clear();
-      _saved = ref.read(sessionProvider)?.queries.bookmarks(book.item.id);
     }
+    final bookmarks =
+        ref.watch(_bookBookmarksProvider(book.item.id)).value ?? const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -909,8 +901,8 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
           child: Material(
             type: MaterialType.transparency,
             child: switch (_tab) {
-              _PlayerTab.chapters => _chapterList(player, book),
-              _PlayerTab.bookmarks => _bookmarkList(player),
+              _PlayerTab.chapters => _chapterList(player, book, bookmarks),
+              _PlayerTab.bookmarks => _bookmarkList(player, bookmarks),
               _PlayerTab.history => _HistoryList(
                 player,
                 onChosen: widget.onChosen,
@@ -926,95 +918,90 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
     );
   }
 
-  Widget _chapterList(BookPlayer player, LoadedBook book) =>
-      StreamBuilder<List<BookmarkRow>>(
-        stream: _saved,
-        builder: (context, snap) => ValueListenableBuilder(
-          valueListenable: player.position,
-          // The list itself only depends on which chapter is playing or bookmark count.
-          builder: (context, _, _) => _ChapterList(
-            player: player,
-            book: book,
-            current: player.chapter,
-            bookmarks: snap.data ?? const [],
-            controller: _scroll,
-            rowHeight: PlayerLists.rowHeight,
-            onChosen: widget.onChosen,
+  Widget _chapterList(
+    BookPlayer player,
+    LoadedBook book,
+    List<BookmarkRow> bookmarks,
+  ) => ValueListenableBuilder(
+    valueListenable: player.position,
+    builder: (context, _, _) => _ChapterList(
+      player: player,
+      book: book,
+      current: player.chapter,
+      bookmarks: bookmarks,
+      controller: _scroll,
+      rowHeight: PlayerLists.rowHeight,
+      onChosen: widget.onChosen,
+    ),
+  );
+
+  Widget _bookmarkList(BookPlayer player, List<BookmarkRow> saved) {
+    if (saved.isEmpty) {
+      return const EmptyState('No bookmarks in this book yet.');
+    }
+    final q = _bookmarkQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? saved
+        : saved
+              .where(
+                (b) =>
+                    b.title.toLowerCase().contains(q) ||
+                    formatClock(b.timeS.toDouble()).toLowerCase().contains(q),
+              )
+              .toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: Space.s2),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _bookmarkSearch,
+                  onChanged: (v) => setState(() => _bookmarkQuery = v),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Search bookmarks',
+                    prefixIcon: const Icon(Symbols.search_rounded, size: 18),
+                    suffixIcon: q.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Symbols.close_rounded, size: 18),
+                            onPressed: () {
+                              _bookmarkSearch.clear();
+                              setState(() => _bookmarkQuery = '');
+                            },
+                          ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Export bookmarks (Markdown)',
+                icon: const Icon(Symbols.download_rounded, size: 20),
+                onPressed: () => unawaited(
+                  _exportBookmarksMarkdown(context, player, saved),
+                ),
+              ),
+            ],
           ),
         ),
-      );
-
-  Widget _bookmarkList(BookPlayer player) => StreamBuilder(
-    stream: _saved,
-    builder: (context, snapshot) {
-      final saved = snapshot.data ?? const [];
-      if (saved.isEmpty) {
-        return const EmptyState('No bookmarks in this book yet.');
-      }
-      final q = _bookmarkQuery.trim().toLowerCase();
-      final filtered = q.isEmpty
-          ? saved
-          : saved
-                .where(
-                  (b) =>
-                      b.title.toLowerCase().contains(q) ||
-                      formatClock(b.timeS.toDouble()).toLowerCase().contains(q),
-                )
-                .toList();
-      return Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: Space.s2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _bookmarkSearch,
-                    onChanged: (v) => setState(() => _bookmarkQuery = v),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'Search bookmarks',
-                      prefixIcon: const Icon(Symbols.search_rounded, size: 18),
-                      suffixIcon: q.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'Clear search',
-                              icon: const Icon(Symbols.close_rounded, size: 18),
-                              onPressed: () {
-                                _bookmarkSearch.clear();
-                                setState(() => _bookmarkQuery = '');
-                              },
-                            ),
-                    ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const EmptyState('No bookmarks match that search.')
+              : ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (context, i) => _bookmarkRow(
+                    context,
+                    player,
+                    filtered[i],
+                    onChosen: widget.onChosen,
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Export bookmarks (Markdown)',
-                  icon: const Icon(Symbols.download_rounded, size: 20),
-                  onPressed: () => unawaited(
-                    _exportBookmarksMarkdown(context, player, saved),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: filtered.isEmpty
-                ? const EmptyState('No bookmarks match that search.')
-                : ListView.builder(
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) => _bookmarkRow(
-                      context,
-                      player,
-                      filtered[i],
-                      onChosen: widget.onChosen,
-                    ),
-                  ),
-          ),
-        ],
-      );
-    },
-  );
+        ),
+      ],
+    );
+  }
 }
 
 class _ListTabs extends StatelessWidget {
