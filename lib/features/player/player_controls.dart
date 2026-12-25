@@ -43,65 +43,29 @@ class PlayButton extends StatelessWidget {
                 padding: EdgeInsets.all(size * 0.3),
                 child: CircularProgressIndicator(strokeWidth: 3, color: front),
               )
-            : _MorphPlayPauseIcon(
-                playing: player.playing,
-                size: size * 0.55,
-                color: front,
+            : Center(
+                child: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: anim,
+                    child: FadeTransition(opacity: anim, child: child),
+                  ),
+                  child: Icon(
+                    player.playing
+                        ? Symbols.pause_rounded
+                        : Symbols.play_arrow_rounded,
+                    key: ValueKey(player.playing),
+                    fill: 1,
+                    size: size * 0.55,
+                    color: front,
+                  ),
+                ),
               ),
       ),
     );
   }
-}
-
-class _MorphPlayPauseIcon extends StatefulWidget {
-  const _MorphPlayPauseIcon({
-    required this.playing,
-    required this.size,
-    required this.color,
-  });
-
-  final bool playing;
-  final double size;
-  final Color color;
-
-  @override
-  State<_MorphPlayPauseIcon> createState() => _MorphPlayPauseIconState();
-}
-
-class _MorphPlayPauseIconState extends State<_MorphPlayPauseIcon>
-    with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-    value: widget.playing ? 1 : 0,
-  );
-
-  @override
-  void didUpdateWidget(_MorphPlayPauseIcon old) {
-    super.didUpdateWidget(old);
-    if (old.playing == widget.playing) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = widget.playing ? 1 : 0;
-    } else if (widget.playing) {
-      unawaited(_controller.forward());
-    } else {
-      unawaited(_controller.reverse());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedIcon(
-    icon: AnimatedIcons.play_pause,
-    progress: _controller,
-    size: widget.size,
-    color: widget.color,
-  );
 }
 
 /// Plays or pauses one book in a list, whatever else is loaded.
