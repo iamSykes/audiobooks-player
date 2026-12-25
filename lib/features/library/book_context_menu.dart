@@ -30,6 +30,8 @@ Future<void> showBookContextMenu(
       .then((rows) => rows.any((r) => r.itemId == book.id));
   if (!context.mounted) return;
 
+  final playingHere =
+      session.player.book?.item.id == book.id && session.player.playing;
   final choice = await showMenu<String>(
     context: context,
     color: context.colors.raised,
@@ -43,8 +45,16 @@ Future<void> showBookContextMenu(
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Symbols.play_arrow_rounded),
-          title: Text(book.progress > 0 && !book.finished ? 'Resume' : 'Play'),
+          leading: Icon(
+            playingHere ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+          ),
+          title: Text(
+            playingHere
+                ? 'Pause'
+                : book.progress > 0 && !book.finished
+                ? 'Resume'
+                : 'Play',
+          ),
         ),
       ),
       const PopupMenuItem(
@@ -116,7 +126,9 @@ Future<void> showBookContextMenu(
   if (choice == null || !context.mounted) return;
   switch (choice) {
     case 'play':
-      unawaited(session.player.open(book.id));
+      unawaited(
+        playingHere ? session.player.pause() : session.player.open(book.id),
+      );
     case 'open':
       openBook(context, book.id);
     case 'queue':

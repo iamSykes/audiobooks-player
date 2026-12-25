@@ -88,15 +88,27 @@ class HomeScreen extends ConsumerWidget {
             SliverPadding(
               padding: side,
               sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _HeroResumeCard(session, current.first),
-                    if (current.length > 1) ...[
-                      const SizedBox(height: Space.s4),
-                      _cards(session, current.sublist(1)),
-                    ],
-                  ],
+                child: ListenableBuilder(
+                  listenable: session.player,
+                  builder: (context, _) {
+                    final activeId = session.player.book?.item.id;
+                    final ordered = activeId == null
+                        ? current
+                        : [
+                            ...current.where((b) => b.id == activeId),
+                            ...current.where((b) => b.id != activeId),
+                          ];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _HeroResumeCard(session, ordered.first),
+                        if (ordered.length > 1) ...[
+                          const SizedBox(height: Space.s4),
+                          _cards(session, ordered.sublist(1)),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -249,13 +261,78 @@ class _ContinueCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: Space.s3),
-                            ThinProgress(book.progress),
-                            const SizedBox(height: Space.s1),
-                            Text(
-                              '$percent% · ${formatDuration(book.left)} left',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: quiet,
+                            ListenableBuilder(
+                              listenable: session.player,
+                              builder: (context, _) {
+                                final here =
+                                    session.player.book?.item.id == book.id;
+                                final playing = here && session.player.playing;
+                                if (!here) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      ThinProgress(book.progress),
+                                      const SizedBox(height: Space.s1),
+                                      Text(
+                                        '$percent% · ${formatDuration(book.left)} left',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: quiet,
+                                      ),
+                                    ],
+                                  );
+                                }
+                                return ValueListenableBuilder(
+                                  valueListenable: session.player.position,
+                                  builder: (context, pos, _) {
+                                    final total = session.player.book!.duration;
+                                    final liveFrac = total > 0
+                                        ? (pos / total).clamp(0.0, 1.0)
+                                        : book.progress;
+                                    final liveLeft = (total - pos).clamp(
+                                      0.0,
+                                      total,
+                                    );
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        ThinProgress(liveFrac),
+                                        const SizedBox(height: Space.s1),
+                                        Row(
+                                          children: [
+                                            if (playing) ...[
+                                              Icon(
+                                                Symbols.graphic_eq_rounded,
+                                                size: 14,
+                                                color: context.colors.accent,
+                                              ),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                playing
+                                                    ? 'Playing · ${formatDurationLeft(liveLeft, session.player.speed)}'
+                                                    : '${(liveFrac * 100).round()}% · ${formatDurationLeft(liveLeft, session.player.speed)}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: playing
+                                                    ? quiet.copyWith(
+                                                        color: context
+                                                            .colors
+                                                            .accent,
+                                                      )
+                                                    : quiet,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -307,8 +384,6 @@ class _HeroResumeCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerProvider);
-    final percent = (book.progress * 100).round();
-    final speed = player?.book?.item.id == book.id ? player!.speed : 1.0;
     final coverFuture = book.hasCover
         ? session.covers.get(book.id, book.version)
         : null;
@@ -316,17 +391,22 @@ class _HeroResumeCard extends ConsumerWidget {
       color: Colors.white70,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    return ValueListenableBuilder(
-      valueListenable: session.offline,
-      builder: (context, offline, child) =>
-          Opacity(opacity: offline && !book.downloaded ? 0.5 : 1, child: child),
-      child: ClipRRect(
+    Widget buildCard(BuildContext context) {
+      final here = player?.book?.item.id == book.id;
+      final playing = here && (player?.playing ?? false);
+      final waiting = here && (player?.waiting ?? false);
+      final speed = here ? player!.speed : 1.0;
+      return ClipRRect(
         borderRadius: BorderRadius.circular(Corner.card + 2),
         child: Container(
           decoration: BoxDecoration(
             color: const Color(0xFF161922),
             borderRadius: BorderRadius.circular(Corner.card + 2),
-            border: Border.all(color: context.colors.separator),
+            border: Border.all(
+              color: playing
+                  ? context.colors.accent.withValues(alpha: 0.45)
+                  : context.colors.separator,
+            ),
           ),
           child: Stack(
             children: [
@@ -384,13 +464,36 @@ class _HeroResumeCard extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              'CONTINUE LISTENING',
-                              style: context.type.caption.copyWith(
-                                color: Colors.white60,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.1,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (playing) ...[
+                                  Icon(
+                                    Symbols.graphic_eq_rounded,
+                                    size: 14,
+                                    color: context.colors.accent,
+                                  ),
+                                  const SizedBox(width: 5),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    playing
+                                        ? 'NOW PLAYING'
+                                        : here
+                                        ? 'PAUSED'
+                                        : 'CONTINUE LISTENING',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.type.caption.copyWith(
+                                      color: playing
+                                          ? context.colors.accent
+                                          : Colors.white60,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -410,24 +513,61 @@ class _HeroResumeCard extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(height: Space.s3),
-                            ThinProgress(book.progress),
-                            const SizedBox(height: Space.s1),
-                            Text(
-                              '$percent% · ${formatDurationLeft(book.left, speed)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: quiet,
-                            ),
+                            if (here)
+                              ValueListenableBuilder(
+                                valueListenable: player!.position,
+                                builder: (context, pos, _) {
+                                  final total = player.book!.duration;
+                                  final frac = total > 0
+                                      ? (pos / total).clamp(0.0, 1.0)
+                                      : book.progress;
+                                  final left = (total - pos).clamp(0.0, total);
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      ThinProgress(frac),
+                                      const SizedBox(height: Space.s1),
+                                      Text(
+                                        '${(frac * 100).round()}% · ${formatDurationLeft(left, speed)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: quiet,
+                                      ),
+                                    ],
+                                  );
+                                },
+                              )
+                            else ...[
+                              ThinProgress(book.progress),
+                              const SizedBox(height: Space.s1),
+                              Text(
+                                '${(book.progress * 100).round()}% · ${formatDurationLeft(book.left, speed)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: quiet,
+                              ),
+                            ],
                             const SizedBox(height: Space.s3),
                             FilledButton.icon(
-                              onPressed: () =>
-                                  player?.open(book.id),
-                              icon: const Icon(
-                                Symbols.play_arrow_rounded,
-                                fill: 1,
-                                size: 20,
-                              ),
-                              label: const Text('Resume'),
+                              onPressed: () => playing
+                                  ? player?.pause()
+                                  : player?.open(book.id),
+                              icon: waiting
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Icon(
+                                      playing
+                                          ? Symbols.pause_rounded
+                                          : Symbols.play_arrow_rounded,
+                                      fill: 1,
+                                      size: 20,
+                                    ),
+                              label: Text(playing ? 'Pause' : 'Resume'),
                             ),
                           ],
                         ),
@@ -464,6 +604,19 @@ class _HeroResumeCard extends ConsumerWidget {
             ],
           ),
         ),
+      );
+    }
+
+    return ValueListenableBuilder(
+      valueListenable: session.offline,
+      builder: (context, offline, _) => Opacity(
+        opacity: offline && !book.downloaded ? 0.5 : 1,
+        child: player == null
+            ? buildCard(context)
+            : ListenableBuilder(
+                listenable: player,
+                builder: (context, _) => buildCard(context),
+              ),
       ),
     );
   }

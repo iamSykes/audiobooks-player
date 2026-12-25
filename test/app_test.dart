@@ -1137,4 +1137,29 @@ void main() {
     expect(find.text('Chapter 12'), findsAtLeastNWidgets(1));
     expect(find.byTooltip('Hide chapters panel'), findsOneWidget);
   }, platform: TargetPlatform.android);
+
+  appTest('home and book screen show live Pause and Playing state', (
+    tester,
+  ) async {
+    server.audio['dune'] = [(File('one.mp3'), 75600)];
+    server.progressOf('dune')!['lastUpdate'] = 2000;
+    await open(tester, const Size(400, 860));
+    await signIn(tester, stayHome: true);
+    await settle(tester, until: find.text('CONTINUE LISTENING'));
+    await tester.tap(find.text('Resume'));
+    await settle(tester, until: find.text('NOW PLAYING'));
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.text('Resume'), findsNothing);
+    // Tapping Pause on Home switches back to Resume.
+    await tester.tap(find.text('Pause'));
+    await settle(tester, until: find.text('Resume'));
+    expect(find.text('PAUSED'), findsOneWidget);
+    // Starting playback from Home and opening the book page keeps Pause live.
+    await tester.tap(find.text('Resume'));
+    await settle(tester, until: find.text('NOW PLAYING'));
+    await tester.tap(find.text('Dune').first);
+    await settle(tester, until: find.byTooltip('More options'));
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.textContaining('Playing ·'), findsOneWidget);
+  }, platform: TargetPlatform.android);
 }

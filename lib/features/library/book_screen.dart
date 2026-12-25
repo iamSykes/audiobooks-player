@@ -360,9 +360,11 @@ class _About extends ConsumerWidget {
     final player = ref.watch(playerProvider);
     final rating = ref.watch(_ratingProvider(item.id)).value?.rating ?? 0;
     final cover = GestureDetector(
-      onTap: player?.book?.item.id == item.id
-          ? () => unawaited(openNowPlaying(context))
-          : null,
+      onTap: () {
+        if (ref.read(playerProvider)?.book?.item.id == item.id) {
+          unawaited(openNowPlaying(context));
+        }
+      },
       child: Container(
         width: wide ? 260 : 220,
         decoration: BoxDecoration(
@@ -503,33 +505,107 @@ class _About extends ConsumerWidget {
               ),
             ),
           ),
-        ] else if (percent > 0) ...[
+        ] else if (percent > 0 || (player != null && player.book?.item.id == item.id)) ...[
           const SizedBox(height: Space.s4),
           ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: centered ? double.infinity : 420,
             ),
-            child: Column(
-              crossAxisAlignment: centered
-                  ? CrossAxisAlignment.center
-                  : CrossAxisAlignment.start,
-              children: [
-                ThinProgress(percent),
-                const SizedBox(height: 6),
-                Text(
-                  player != null && player.book?.item.id == item.id
-                      ? formatDurationLeft(
-                          item.durationS - p!.positionS,
-                          player.speed,
-                        )
-                      : '${formatDuration(item.durationS - p!.positionS)} left',
-                  style: context.type.caption.copyWith(
-                    color: context.colors.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+            child: player == null
+                ? Column(
+                    crossAxisAlignment: centered
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
+                    children: [
+                      ThinProgress(percent),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${formatDuration(item.durationS - p!.positionS)} left',
+                        style: context.type.caption.copyWith(
+                          color: context.colors.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  )
+                : ListenableBuilder(
+                    listenable: player,
+                    builder: (context, _) {
+                      final here = player.book?.item.id == item.id;
+                      final playing = here && player.playing;
+                      if (!here) {
+                        return Column(
+                          crossAxisAlignment: centered
+                              ? CrossAxisAlignment.center
+                              : CrossAxisAlignment.start,
+                          children: [
+                            ThinProgress(percent),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${formatDuration(item.durationS - p!.positionS)} left',
+                              style: context.type.caption.copyWith(
+                                color: context.colors.textSecondary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return ValueListenableBuilder(
+                        valueListenable: player.position,
+                        builder: (context, pos, _) {
+                          final total = player.book!.duration;
+                          final liveFrac = total > 0
+                              ? (pos / total).clamp(0.0, 1.0)
+                              : percent;
+                          final left = (total - pos).clamp(0.0, total);
+                          return Column(
+                            crossAxisAlignment: centered
+                                ? CrossAxisAlignment.center
+                                : CrossAxisAlignment.start,
+                            children: [
+                              ThinProgress(liveFrac),
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (playing) ...[
+                                    Icon(
+                                      Symbols.graphic_eq_rounded,
+                                      size: 14,
+                                      color: context.colors.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    playing
+                                        ? 'Playing · ${formatDurationLeft(left, player.speed)}'
+                                        : formatDurationLeft(
+                                            left,
+                                            player.speed,
+                                          ),
+                                    style: context.type.caption.copyWith(
+                                      color: playing
+                                          ? context.colors.accent
+                                          : context.colors.textSecondary,
+                                      fontWeight: playing
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    },
                   ),
-                ),
-              ],
-            ),
           ),
         ],
         if (player != null) ...[
@@ -792,6 +868,7 @@ class _Actions extends StatelessWidget {
     builder: (context, _) {
       final here = player.book?.item.id == item.id;
       final playing = here && player.playing;
+      final waiting = here && player.waiting;
       final finished = progress?.isFinished ?? false;
       final started = !finished && (progress?.positionS ?? 0) > 0;
       final queued = player.playNextQueue.contains(item.id);
@@ -804,10 +881,15 @@ class _Actions extends StatelessWidget {
             shape: const StadiumBorder(),
           ),
           onPressed: () => playing ? player.pause() : player.open(item.id),
-          icon: Icon(
-            playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
-            fill: 1,
-          ),
+          icon: waiting
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+                  fill: 1,
+                ),
           label: Text(
             playing
                 ? 'Pause'
