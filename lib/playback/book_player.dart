@@ -61,6 +61,9 @@ class BookPlayer extends ChangeNotifier {
   });
 
   static const minSpeed = 0.5, maxSpeed = 3.0;
+  static const smartRewindKey = 'smart_rewind';
+  static const voiceBoostKey = 'voice_boost';
+  static const skipSilenceKey = 'skip_silence';
   static const _saveEvery = 5, _sendEvery = 15;
   static const _fade = Duration(seconds: 20);
 
@@ -90,6 +93,14 @@ class BookPlayer extends ChangeNotifier {
   /// it has listeners of its own.
   final position = ValueNotifier<double>(0);
 
+  /// Set when another device actively updates progress for the currently
+  /// playing book so the UI can warn the listener.
+  final otherDeviceActive = ValueNotifier<String?>(null);
+
+  /// Set when a book finishes naturally so the UI can offer the next book in
+  /// its series.
+  final justFinishedId = ValueNotifier<String?>(null);
+
   /// What the listener asked for, even while the audio is still loading.
   bool get playing => _playing;
   bool _playing = false;
@@ -106,6 +117,22 @@ class BookPlayer extends ChangeNotifier {
 
   double get speed => _speed;
   double _speed = 1;
+
+  bool get hasCustomSpeed => _hasCustomSpeed;
+  bool _hasCustomSpeed = false;
+
+  bool get voiceBoost => _voiceBoost;
+  bool _voiceBoost = false;
+
+  bool get skipSilence => _skipSilence;
+  bool _skipSilence = false;
+
+  bool get smartRewind => _smartRewind;
+  bool _smartRewind = false;
+
+  bool get usingHls => _usingHls;
+  bool _usingHls = false;
+  bool _triedTranscode = false;
 
   SleepTimer? get sleep => _sleep;
   SleepTimer? _sleep;
@@ -199,8 +226,11 @@ class BookPlayer extends ChangeNotifier {
               ..where((c) => c.itemId.equals(itemId))
               ..orderBy([(c) => OrderingTerm(expression: c.chapterIndex)]))
             .get();
-    final speed =
-        await _store.setting('speed:$itemId') ?? await _store.setting('speed');
+    final bookSpeed = await _store.setting('speed:$itemId');
+    final globalSpeed = await _store.setting('speed');
+    final smartRewindPref = await _store.setting(smartRewindKey);
+    final voiceBoostPref = await _store.setting(voiceBoostKey);
+    final skipSilencePref = await _store.setting(skipSilenceKey);
     final saved = await _store.progress(itemId);
     if (turn != _turn || _shutDown) return false;
 
@@ -218,7 +248,15 @@ class BookPlayer extends ChangeNotifier {
           endS: item.durationS,
         ),
     ]);
-    _speed = (double.tryParse(speed ?? '') ?? 1).clamp(minSpeed, maxSpeed);
+    _hasCustomSpeed = bookSpeed != null && bookSpeed.isNotEmpty;
+    final effective = _hasCustomSpeed ? bookSpeed : globalSpeed;
+    _speed = (double.tryParse(effective ?? '') ?? 1).clamp(minSpeed, maxSpeed);
+    _smartRewind = smartRewindPref == '1';
+    _voiceBoost = voiceBoostPref == '1';
+    _skipSilence = skipSilencePref == '1';
+    _usingHls = false;
+    _triedTranscode = false;
+    otherDeviceActive.value = null;
     _listening = null;
     _pausedAt = null;
     _error = null;
@@ -314,6 +352,15 @@ class BookPlayer extends ChangeNotifier {
     if (book.duration - position.value < finishedWithin ||
         (resume && (saved?.isFinished ?? false))) {
       _setPosition(0);
+    } else if (resume && _smartRewind && _pausedAt != null && position.value > 5) {
+      final rewindSeconds = away >= const Duration(hours: 1)
+          ? 30.0
+          : away >= const Duration(minutes: 10)
+          ? 15.0
+          : away >= const Duration(minutes: 2)
+          ? 5.0
+          : 0.0;
+      if (rewindSeconds > 0) _setPosition(position.value - rewindSeconds);
     }
     if (!_playing) return notifyListeners();
     _startTicking();
@@ -343,7 +390,7 @@ class BookPlayer extends ChangeNotifier {
     unawaited(sync.push());
   }
 
-  Future<void> _openStream() async {
+  Future<void> _openStream({bool transcode = false}) async {
     final book = _book!, turn = ++_turn;
     _opening = true;
     notifyListeners();
@@ -355,6 +402,7 @@ class BookPlayer extends ChangeNotifier {
             book.item.id,
             await sync.deviceInfo(),
             player: 'audiobooks',
+            allowTranscode: transcode,
           );
       if (turn != _turn || _shutDown) return;
       if (tracks.isEmpty) {
@@ -364,9 +412,12 @@ class BookPlayer extends ChangeNotifier {
       _engineEvents ??= engine.events.listen(_engineEvent);
       _tracks = tracks;
       _local = local != null;
+      _usingHls = local == null && (transcode || tracks.any((t) => t.hls));
       final (index, offset) = _locate(position.value);
       final from = position.value;
       await engine.open(tracks, index: index, offset: offset, speed: _speed);
+      await engine.setVoiceBoost(_voiceBoost);
+      await engine.setSkipSilence(_skipSilence);
       if (turn != _turn || _shutDown) return;
       _opening = false;
       _sinceTick.reset();
@@ -384,6 +435,11 @@ class BookPlayer extends ChangeNotifier {
             e.error == ApiError.unauthorized,
       );
     } on PlaybackException catch (e) {
+      if (!transcode && !_local && !_triedTranscode && _playing && !_shutDown) {
+        _triedTranscode = true;
+        unawaited(_openStream(transcode: true));
+        return;
+      }
       _openFailed(turn, e.message);
     }
   }
@@ -432,6 +488,7 @@ class BookPlayer extends ChangeNotifier {
       case EngineCompleted():
         if (!_playing) return;
         position.value = book.duration;
+        justFinishedId.value = book.item.id;
         unawaited(pause());
       case EngineFailed():
         // The server may have restarted, which ends the old address.
@@ -562,16 +619,86 @@ class BookPlayer extends ChangeNotifier {
     if (book == null) return;
     // In steps of 0.05, without rounding errors adding up.
     _speed = ((value * 20).round() / 20).clamp(minSpeed, maxSpeed);
+    _hasCustomSpeed = true;
     notifyListeners();
     await _engine?.setSpeed(_speed);
     await _store.saveSetting('speed:${book.item.id}', '$_speed');
     await _store.saveSetting('speed', '$_speed');
   }
 
+  /// Clears this book's saved speed and falls back to the global default.
+  Future<void> resetBookSpeed() async {
+    final book = _book;
+    if (book == null) return;
+    _hasCustomSpeed = false;
+    final globalSpeed = await _store.setting('speed');
+    _speed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
+      minSpeed,
+      maxSpeed,
+    );
+    await _store.saveSetting('speed:${book.item.id}', '');
+    await _engine?.setSpeed(_speed);
+    notifyListeners();
+  }
+
+  Future<void> setVoiceBoost(bool enabled) async {
+    _voiceBoost = enabled;
+    await _store.saveSetting(voiceBoostKey, enabled ? '1' : '0');
+    await _engine?.setVoiceBoost(enabled);
+    notifyListeners();
+  }
+
+  Future<void> setSkipSilence(bool enabled) async {
+    _skipSilence = enabled;
+    await _store.saveSetting(skipSilenceKey, enabled ? '1' : '0');
+    await _engine?.setSkipSilence(enabled);
+    notifyListeners();
+  }
+
+  Future<void> setSmartRewind(bool enabled) async {
+    _smartRewind = enabled;
+    await _store.saveSetting(smartRewindKey, enabled ? '1' : '0');
+    notifyListeners();
+  }
+
+  /// Called when a live progress event arrives from another device.
+  void noteRemotePlayback(String itemId, {double? remotePosition}) {
+    if (_book?.item.id != itemId || !_playing) return;
+    if (remotePosition != null && (remotePosition - position.value).abs() < 8) {
+      return;
+    }
+    otherDeviceActive.value = remotePosition == null
+        ? 'This book is also being played on another device.'
+        : 'Another device updated this book to ${formatClock(remotePosition)}.';
+    notifyListeners();
+  }
+
+  void dismissOtherDeviceActive() {
+    if (otherDeviceActive.value == null) return;
+    otherDeviceActive.value = null;
+    notifyListeners();
+  }
+
+  void clearJustFinished() {
+    if (justFinishedId.value == null) return;
+    justFinishedId.value = null;
+  }
+
   // ───────────────────────── Sleep timer ─────────────────────────
 
   void setSleep(SleepTimer? timer) {
     _sleep = timer;
+    unawaited(_restoreVolume());
+    notifyListeners();
+  }
+
+  /// Extends the active sleep timer, or starts a new one for [extra].
+  void extendSleep(Duration extra) {
+    final current = _sleep;
+    final base = current?.until ?? DateTime.now();
+    _sleep = SleepTimer.after(
+      (base.isBefore(DateTime.now()) ? DateTime.now() : base).add(extra),
+    );
     unawaited(_restoreVolume());
     notifyListeners();
   }
@@ -762,5 +889,7 @@ class BookPlayer extends ChangeNotifier {
     await _conflicts?.cancel();
     await _engineEvents?.cancel();
     await _engine?.dispose();
+    otherDeviceActive.dispose();
+    justFinishedId.dispose();
   }
 }

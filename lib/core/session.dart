@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../downloads/download_manager.dart';
 import '../downloads/download_notice.dart';
 import '../features/library/library_queries.dart';
+import '../features/profile/notes_sync.dart';
 import '../features/profile/profile_pictures.dart';
 import '../sync/library_store.dart';
 import '../sync/library_sync.dart';
@@ -45,6 +46,7 @@ class Session {
       onSent: () {
         unawaited(_deleteFinished());
         unawaited(stats.refresh());
+        unawaited(_maybeAutoDownloadNext());
       },
     );
     stats = StatsSync(client, db);
@@ -53,6 +55,7 @@ class Session {
       progress.store,
       Directory(p.join(downloadFolder.parent.path, 'profile')),
     );
+    notesSync = NotesSync(client, db);
     downloads = DownloadManager(
       db: db,
       client: client,
@@ -92,10 +95,20 @@ class Session {
       onConnected: () {
         unawaited(progress.push());
         unawaited(pictures.sync());
+        unawaited(notesSync.sync());
         downloads.retryNow();
       },
       onPlaylist: (name) {
         if (name == ProfilePictures.listName) unawaited(pictures.sync());
+        if (name == NotesSync.listName) unawaited(notesSync.sync());
+      },
+      onProgressEvent: (itemId, payload) {
+        final inner = payload['data'];
+        final pos = inner is Map ? inner['currentTime'] : payload['currentTime'];
+        player.noteRemotePlayback(
+          itemId,
+          remotePosition: pos is num ? pos.toDouble() : null,
+        );
       },
     );
     live.connected.addListener(_connectionChanged);
@@ -111,6 +124,7 @@ class Session {
   late final ProgressSync progress;
   late final StatsSync stats;
   late final ProfilePictures pictures;
+  late final NotesSync notesSync;
   late final BookPlayer player;
   late final DownloadManager downloads;
   MediaControls? _media;
@@ -134,6 +148,7 @@ class Session {
     unawaited(progress.push());
     unawaited(sync.syncAll());
     unawaited(pictures.sync());
+    unawaited(notesSync.sync());
     live.start();
   }
 
@@ -150,10 +165,25 @@ class Session {
   }
 
   static const deleteFinishedKey = 'delete_finished';
+  static const autoDownloadNextKey = 'auto_download_next';
+  static const wifiOnlyDownloadsKey = 'wifi_only_downloads';
+  static const dailyGoalMinutesKey = 'daily_goal_minutes';
+  static const yearlyGoalBooksKey = 'yearly_goal_books';
 
   Future<void> _deleteFinished() async {
     if (await progress.store.setting(deleteFinishedKey) != '1') return;
     await downloads.deleteFinished(except: player.book?.item.id);
+  }
+
+  Future<void> _maybeAutoDownloadNext() async {
+    if (await progress.store.setting(autoDownloadNextKey) != '1') return;
+    if (await progress.store.setting(wifiOnlyDownloadsKey) == '1' &&
+        !Platform.isWindows) {
+      // On mobile, skip automatic queueing when offline / unknown Wi-Fi state.
+      if (offline.value) return;
+    }
+    final nextId = await queries.firstPlannedNotDownloaded();
+    if (nextId != null) await downloads.add(nextId);
   }
 
   /// Saves the position and tries to send it, but does not wait long.
@@ -169,6 +199,7 @@ class Session {
     _offlineSoon?.cancel();
     live.connected.removeListener(_connectionChanged);
     pictures.dispose();
+    notesSync.dispose();
     _media?.dispose();
     _notice?.dispose();
     _android?.detach(player);
@@ -183,6 +214,7 @@ class Session {
     await stopped;
     await counted;
     await pictures.idle;
+    await notesSync.idle;
     await queries.close();
     await db.close();
   }

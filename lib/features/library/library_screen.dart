@@ -10,6 +10,7 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../sync/library_sync.dart';
 import '../connect/connect_screen.dart';
+import 'book_context_menu.dart';
 import 'book_screen.dart';
 import 'cover.dart';
 import 'genre_picker.dart';
@@ -290,13 +291,21 @@ class BookTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
-    if (session == null || book.downloaded) return _tile(context);
+    final tile = GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (d) =>
+          showBookContextMenu(context, ref, book, d.globalPosition),
+      onLongPressStart: (d) =>
+          showBookContextMenu(context, ref, book, d.globalPosition),
+      child: _tile(context),
+    );
+    if (session == null || book.downloaded) return tile;
     return ValueListenableBuilder(
       valueListenable: session.offline,
       // Cannot be played right now.
-      builder: (context, offline, tile) =>
-          Opacity(opacity: offline ? 0.4 : 1, child: tile),
-      child: _tile(context),
+      builder: (context, offline, child) =>
+          Opacity(opacity: offline ? 0.4 : 1, child: child),
+      child: tile,
     );
   }
 

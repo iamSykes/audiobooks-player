@@ -27,6 +27,21 @@ class MainActivity : AudioServiceActivity() {
                 if (call.method != "install" || path == null) result.notImplemented()
                 else install(File(path), result)
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/widget")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "update") {
+                    PlaybackWidgetProvider.updateState(
+                        context = this,
+                        title = call.argument<String>("title") ?: "Audiobooks",
+                        subtitle = call.argument<String>("subtitle") ?: "",
+                        playing = call.argument<Boolean>("playing") ?: false,
+                        progress = call.argument<Int>("progress") ?: 0,
+                    )
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     /** Playing and downloading also work without it, only not visibly. */

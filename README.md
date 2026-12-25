@@ -1,61 +1,41 @@
 # Audiobooks
 
-An Audiobookshelf client for Windows and Android, built with Flutter. It needs
-Audiobookshelf 2.26.0 or later.
+An Apple-inspired **Audiobookshelf** client for **Windows** and **Android** (including **Android Auto** and a compact home-screen playback widget), built with Flutter. Requires Audiobookshelf 2.26.0 or later.
 
-Working so far: sign-in, library sync, the offline library cache, search,
-filters, book pages and live updates. Playback comes next.
+## Features
 
-## Run
+- **Library & Sync**: Fast local SQLite (Drift) cache, full-text search, sorting, genre/status filters, clickable authors, full series pages, server Collections & Playlists in the desktop sidebar, and Socket.IO live updates.
+- **Audio Engine**: Direct play with automatic **HLS transcoding fallback**, offline playback for downloaded books, background playback & lock-screen controls, audio ducking/pause handling for calls and navigation.
+- **Listening Controls**: Chapter-aware mini-player, full-screen Now Playing with dynamic cover-sampled ambient backdrop (swipe down or Esc to close; chapters below the fold on desktop), **bookmark markers directly on the scrubber**, pitch-locked speed (`0.5×`–`3.0×`) with per-book memory & default reset, **smart rewind on resume**, **voice boost & loudness leveling**, **skip silence**, sleep timer with fade-out and **+15 min extend**, and active-device conflict warnings.
+- **Discovery & Context Actions**: **Recommended** tab based on listening habits, **Trending** tab with Grid/List views, **Up Next in Series** prompt on book completion, and right-click / long-press quick-action menus on books.
+- **Profile, Goals & Cross-Device Sync**: Listening stats, **daily listening ring, yearly book goal & 12-week heatmap**, profile picture & banner URL sync (`Audiobooks Profile` playlist), and cross-device **ratings & notes sync** (`Audiobooks Notes` playlist) with JSON clipboard backup/restore.
+- **Offline Downloads**: Resumable multi-file downloader with cover caching, auto-delete completed books, **auto-download next planned book**, and **Wi-Fi-only auto-download guard**.
+- **Android Auto & Home Widget**: Browse *Currently Listening* and *Downloaded* books in the car, plus a compact home-screen playback widget.
+- **Self-Updates**: Both apps check for updates from GitHub Releases in the repository configured in `tool/github.json`.
 
-Windows builds need Developer Mode (Settings > System > Advanced).
+## Run & Test
 
-```powershell
-flutter run -d windows
+```bash
+flutter pub get
+flutter test
+flutter run -d windows   # or build APK: flutter build apk --debug
 ```
 
-To try it without your own server, start the sample one in a second terminal.
-It prints an address and sign-in to use:
+To try the app without your own server, start the sample server in a second terminal:
 
-```powershell
+```bash
 dart run tool/fake_server.dart
 ```
 
-## Install and update
+Set `SCREENSHOTS` to an existing folder when running `flutter test` to save screenshots of each screen.
 
-Install once, from your own terminal:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tool\release.ps1
-powershell -ExecutionPolicy Bypass -File tool\install.ps1
-```
-
-Close any copy started from the build folder before building.
-
-After that, `release.ps1` builds each new version into `dist` and publishes it as a
-GitHub release, in the repository named in `tool/github.json`. Only the apps go
-there, not the code. The installed apps find it under Settings > App update.
-Sign-in and library are kept. With the Android SDK, adding `-Android` builds the
-phone app too. Publishing needs the GitHub CLI, signed in with `gh auth login`.
-
-Android only accepts updates signed with the same key as the installed app, so
-keep that key: `tool\android-key.ps1` makes it once, in
-`audiobooks-signing` in your user folder. Store a copy of that folder elsewhere.
-
-## Test
-
-```powershell
-flutter test
-```
-
-Set the environment variable `SCREENSHOTS` to an existing folder to save a
-picture of each screen.
-
-## Generated files
+## Generated Files
 
 | After changing | Run |
 | --- | --- |
 | `lib/core/db/schema.drift` | `dart run build_runner build` |
 | `design/tokens.json` | `dart run tool/gen_tokens.dart` |
 
-The architecture and design system are described in `docs/`.
+Architecture and design tokens are documented in `docs/`.
+
+> **Note:** Do not run `tool/release.ps1` or `tool/publish-github.ps1` unless you intend to publish a live release update.

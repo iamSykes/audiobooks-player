@@ -1,0 +1,1625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audiobooks Player</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .glass-bar { backdrop-filter: blur(22px) saturate(140%); -webkit-backdrop-filter: blur(22px) saturate(140%); }
+    input[type="range"].player-slider {
+      --slider-track-size: 0.375rem;
+      --slider-thumb-size: 1rem;
+      --slider-track-radius: 999px;
+      --slider-thumb-radius: 50%;
+      --slider-track-color: rgba(140, 140, 150, 0.35);
+      --slider-fill-color: var(--primary);
+      --slider-thumb-color: var(--primary);
+      --slider-direction: to right;
+      --attr-min: 0;
+      --attr-max: 100;
+      --control-value: 0;
+      --slider-progress: calc((var(--control-value) - var(--attr-min)) / max(1, (var(--attr-max) - var(--attr-min))) * 100%);
+      appearance: none;
+      -webkit-appearance: none;
+      inline-size: 100%;
+      block-size: 2rem;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"].player-slider.ambient-slider {
+      --slider-track-color: rgba(255, 255, 255, 0.28);
+      --slider-fill-color: #ffffff;
+      --slider-thumb-color: #ffffff;
+    }
+    input[type="range"].player-slider::-webkit-slider-runnable-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: linear-gradient(var(--slider-direction), var(--slider-fill-color) var(--slider-progress), var(--slider-track-color) var(--slider-progress));
+    }
+    input[type="range"].player-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+      border: 0;
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    }
+    input[type="range"].player-slider::-moz-range-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-track-color);
+    }
+    input[type="range"].player-slider::-moz-range-progress {
+      block-size: var(--slider-track-size);
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-fill-color);
+    }
+    input[type="range"].player-slider::-moz-range-thumb {
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      border: 0;
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    }
+    input[type="range"].player-slider:focus-visible,
+    button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background-color: rgba(0,0,0,0.55); backdrop-filter: blur(4px); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { scrollbar-width: none; }
+    #nowPlayingOverlay { transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; }
+    #nowPlayingOverlay.hidden-sheet { transform: translateY(100%); opacity: 0; pointer-events: none; }
+    .cover-shadow { box-shadow: 0 8px 24px rgba(0,0,0,0.20); }
+    .cover-hero-shadow { box-shadow: 0 24px 60px rgba(0,0,0,0.40); }
+    @media (prefers-reduced-motion: reduce) {
+      #nowPlayingOverlay, * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <!-- Full-window Drag & Drop Audio Import Overlay -->
+  <div id="dropOverlay" class="hidden fixed inset-0 z-[70] bg-black/70 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none">
+    <div class="max-w-md w-full rounded-3xl border-2 border-dashed border-white/70 bg-black/50 p-10 text-center text-white">
+      <div class="text-2xl font-bold mb-2">Drop audiobooks to import</div>
+      <p class="text-sm text-white/80">Supports M4B (with embedded chapters), MP3, M4A, FLAC, OGG, OPUS, and WAV. Saved locally in IndexedDB.</p>
+    </div>
+  </div>
+
+  <!-- Right-click Context Menu -->
+  <div id="contextMenu" role="menu" class="hidden fixed z-[65] min-w-[210px] rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-2xl p-1.5 text-sm"></div>
+
+  <div id="app" class="flex min-h-screen w-full overflow-x-clip">
+    <!-- Collapsible Desktop Sidebar -->
+    <aside id="sidebar" class="hidden sm:flex flex-col shrink-0 border-r border-[var(--border)] bg-[var(--sidebar,var(--card))] transition-all duration-300 w-60 p-3 sticky top-0 h-screen">
+      <div class="flex items-center justify-between px-2 mb-3">
+        <span class="font-semibold text-sm tracking-tight flex items-center gap-2 truncate">
+          <svg class="w-5 h-5 text-[var(--primary)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          <span class="sidebar-text">Audiobooks</span>
+        </span>
+        <button type="button" id="toggleSidebarBtn" aria-label="Collapse sidebar" title="Toggle sidebar" class="p-1.5 rounded-lg hover:bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
+      </div>
+      <nav aria-label="Primary navigation" class="flex flex-col gap-1" id="desktopNav"></nav>
+      <!-- Sidebar Collections & Shelves -->
+      <div id="sidebarShelvesWrap" class="sidebar-text mt-4 pt-3 border-t border-[var(--border)] flex-1 overflow-y-auto no-scrollbar">
+        <div class="px-3 mb-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Collections</div>
+        <div id="sidebarCollections" class="flex flex-col gap-0.5"></div>
+      </div>
+      <div class="pt-3 border-t border-[var(--border)] flex flex-col gap-1">
+        <button type="button" id="importAudioSideBtn" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium bg-[var(--card)] border border-[var(--border)] hover:opacity-90" title="Import local audiobook">
+          <svg class="w-4 h-4 shrink-0 text-[var(--primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="sidebar-text truncate">Import / Drop Audio</span>
+        </button>
+        <button type="button" id="openConnectSideBtn" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]" title="Connect Audiobookshelf server">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/></svg>
+          <span class="sidebar-text truncate" id="serverStatusLabel">Connect Server</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="sticky top-0 z-20 glass-bar bg-[var(--background)]/85 border-b border-[var(--border)] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <button type="button" id="backNavBtn" class="hidden p-1.5 -ml-1.5 rounded-lg hover:bg-[var(--card)]" aria-label="Go back">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <h1 id="pageTitle" class="text-lg sm:text-xl font-bold tracking-tight truncate">Home</h1>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="importAudioTopBtn" class="sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)]">+ Audio</button>
+          <button type="button" id="openConnectTopBtn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)]">
+            <span id="connDot" class="w-2 h-2 rounded-full bg-[var(--muted-foreground)]"></span>
+            <span id="connTopText" class="hidden sm:inline">Demo Mode</span>
+          </button>
+        </div>
+      </header>
+      <main id="mainContent" class="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-44 sm:pb-32"></main>
+    </div>
+  </div>
+
+  <input id="audioFileInput" type="file" accept=".mp3,.m4b,.m4a,.flac,.ogg,.opus,.wav,audio/*" multiple class="hidden" />
+  <input id="backupImportInput" type="file" accept=".json,application/json" class="hidden" />
+  <audio id="realAudio" preload="metadata" crossorigin="anonymous"></audio>
+
+  <!-- Mini Player + Banners -->
+  <div id="miniPlayer" class="fixed left-0 right-0 sm:left-60 bottom-14 sm:bottom-0 z-30 transition-all duration-300">
+    <!-- Up Next in Series Banner -->
+    <div id="nextSeriesBanner" class="hidden mx-2 sm:mx-4 mb-2 rounded-xl glass-bar bg-[var(--card)]/95 border border-[var(--border)] shadow-lg px-4 py-2.5 flex items-center justify-between gap-3">
+      <div class="text-xs sm:text-sm font-medium truncate" id="nextSeriesText">Up next in series</div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" id="nextSeriesPlayBtn" class="px-3 py-1 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Play next</button>
+        <button type="button" id="nextSeriesCloseBtn" aria-label="Dismiss" class="text-xs text-[var(--muted-foreground)] px-1.5 py-1">✕</button>
+      </div>
+    </div>
+    <div class="glass-bar bg-[var(--card)]/92 border-t border-[var(--border)]">
+      <div class="h-0.5 w-full bg-[var(--border)]">
+        <div id="miniProgressBar" class="h-full bg-[var(--primary)] transition-all duration-200" style="width: 0%"></div>
+      </div>
+      <div class="max-w-[1440px] mx-auto px-3 sm:px-5 h-16 sm:h-[72px] flex items-center justify-between gap-3">
+        <button type="button" id="openFullPlayerBtn" class="flex items-center gap-3 min-w-0 flex-1 text-left rounded-lg p-1 hover:bg-[var(--background)]/50" aria-label="Open full-screen player">
+          <div id="miniCover" class="w-11 h-11 sm:w-12 sm:h-12 rounded-md shrink-0 overflow-hidden shadow"></div>
+          <div class="min-w-0 flex-1">
+            <div id="miniTitle" class="text-sm font-semibold truncate">Select a book</div>
+            <div id="miniSubtitle" class="text-xs text-[var(--muted-foreground)] truncate tabular-nums">Tap play on any title</div>
+          </div>
+        </button>
+        <div role="toolbar" focusgroup="toolbar wrap" aria-label="Mini player controls" class="flex items-center gap-1 sm:gap-2 shrink-0">
+          <button type="button" id="miniBackBtn" aria-label="Skip back 15 seconds" title="Back 15s" class="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-[var(--background)]/60 text-xs font-semibold">-15</button>
+          <button type="button" id="miniPlayBtn" aria-label="Play" title="Play or pause" class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 shadow"></button>
+          <button type="button" id="miniFwdBtn" aria-label="Skip forward 30 seconds" title="Forward 30s" class="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-[var(--background)]/60 text-xs font-semibold">+30</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav id="mobileNav" aria-label="Mobile navigation" class="sm:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[var(--card)]/95 glass-bar border-t border-[var(--border)] flex items-center justify-around px-1"></nav>
+
+  <!-- Full-Screen Now Playing Overlay -->
+  <section id="nowPlayingOverlay" class="hidden-sheet fixed inset-0 z-50 text-white overflow-y-auto" aria-label="Now Playing" aria-hidden="true">
+    <div id="npBackdrop" class="fixed inset-0 -z-10 transition-all duration-700" style="background: linear-gradient(155deg, #1b3640 0%, #0d1d24 60%, #091216 100%);"></div>
+    <div id="npScrollArea" class="min-h-full flex flex-col">
+      <div id="npDragHandle" class="sticky top-0 z-10 flex items-center justify-between px-4 sm:px-8 py-4 backdrop-blur-sm bg-black/10">
+        <button type="button" id="closeFullPlayerBtn" aria-label="Close player" class="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="flex flex-col items-center">
+          <span class="w-10 h-1 rounded-full bg-white/30 mb-1 sm:hidden"></span>
+          <span class="text-xs font-medium uppercase tracking-wider text-white/75" id="npHeaderMeta">Now Playing</span>
+        </div>
+        <button type="button" id="jumpChaptersBtn" aria-label="Scroll to chapters" title="Chapters" class="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="min-h-[calc(100vh-76px)] flex flex-col justify-center max-w-5xl w-full mx-auto px-6 sm:px-10 py-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-14 items-center">
+          <div class="flex justify-center">
+            <div id="npCover" class="w-64 h-64 sm:w-80 sm:h-80 md:w-[360px] md:h-[360px] rounded-2xl overflow-hidden cover-hero-shadow"></div>
+          </div>
+          <div class="flex flex-col items-center md:items-stretch text-center md:text-left min-w-0">
+            <h2 id="npTitle" class="text-2xl sm:text-3xl font-bold tracking-tight">Title</h2>
+            <p id="npAuthor" class="text-sm sm:text-base text-white/80 mt-1">Author</p>
+            <p id="npChapterTitle" class="text-xs sm:text-sm font-medium text-white/70 mt-2">Chapter 1</p>
+
+            <!-- Chapter Scrubber with Bookmark Markers -->
+            <div class="w-full mt-6">
+              <div class="relative">
+                <label for="npScrubber" class="sr-only">Chapter playback position</label>
+                <input id="npScrubber" type="range" min="0" max="100" step="1" value="0" class="player-slider ambient-slider relative z-10" />
+                <div id="scrubberBookmarks" class="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-2 z-20"></div>
+              </div>
+              <div class="flex items-center justify-between text-xs text-white/80 tabular-nums mt-1">
+                <span id="npElapsed">0:00</span>
+                <span id="npBookRemaining" class="text-white/65">0m left in book</span>
+                <span id="npChapterRemaining">-0:00</span>
+              </div>
+            </div>
+
+            <!-- Transport Controls -->
+            <div role="toolbar" focusgroup="toolbar wrap" aria-label="Playback controls" class="flex items-center justify-center md:justify-between gap-4 sm:gap-5 mt-6 w-full max-w-sm mx-auto md:mx-0">
+              <button type="button" id="npPrevChapBtn" aria-label="Previous chapter" title="Previous chapter" class="p-2 rounded-full text-white/85 hover:bg-white/10">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+              </button>
+              <button type="button" id="npBack15Btn" aria-label="Skip back 15 seconds" title="Back 15s" class="w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold tabular-nums">-15s</button>
+              <button type="button" id="npPlayBtn" aria-label="Play" title="Play or pause" class="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-white text-black flex items-center justify-center shadow-xl hover:scale-105 transition-transform"></button>
+              <button type="button" id="npFwd30Btn" aria-label="Skip forward 30 seconds" title="Forward 30s" class="w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold tabular-nums">+30s</button>
+              <button type="button" id="npNextChapBtn" aria-label="Next chapter" title="Next chapter" class="p-2 rounded-full text-white/85 hover:bg-white/10">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              </button>
+            </div>
+
+            <!-- Secondary Controls -->
+            <div class="flex flex-wrap items-center justify-center md:justify-start gap-2.5 mt-7">
+              <button type="button" id="npSpeedBtn" class="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/22 text-xs font-semibold tabular-nums">1.0× Speed</button>
+              <button type="button" id="npSleepBtn" class="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/22 text-xs font-medium inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <span id="npSleepLabel">Sleep</span>
+              </button>
+              <button type="button" id="npBookmarkBtn" class="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/22 text-xs font-medium inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                <span>Bookmark</span>
+              </button>
+              <button type="button" id="npVoiceBoostBtn" class="px-3 py-2 rounded-full bg-white/12 hover:bg-white/22 text-xs font-medium">Voice Boost: Off</button>
+            </div>
+
+            <p id="npTranscriptHint" class="hidden mt-5 text-xs text-white/75 leading-relaxed bg-black/20 border border-white/10 rounded-xl px-4 py-3"></p>
+            <div class="hidden md:flex items-center gap-1.5 mt-8 text-xs text-white/55">
+              <span>↓ Scroll down for chapters &amp; bookmarks</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="npChaptersSection" class="max-w-4xl w-full mx-auto px-6 sm:px-10 pb-16 pt-8 border-t border-white/15">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div class="md:col-span-2">
+            <h3 class="text-base font-semibold mb-3">Chapters</h3>
+            <div id="npChapterList" class="divide-y divide-white/10 rounded-xl overflow-hidden bg-black/20 border border-white/10"></div>
+          </div>
+          <div>
+            <h3 class="text-base font-semibold mb-3">Bookmarks</h3>
+            <div id="npBookmarkList" class="space-y-2"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Native Dialogs -->
+  <dialog id="speedDialog" closedby="any" aria-labelledby="speedDialogTitle" class="rounded-2xl bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] p-0 w-[min(92vw,370px)] shadow-2xl">
+    <div class="p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 id="speedDialogTitle" class="text-base font-semibold">Playback Speed</h2>
+        <form method="dialog"><button type="submit" class="px-2 py-1 text-xs rounded-lg hover:bg-[var(--background)] text-[var(--muted-foreground)]">Done</button></form>
+      </div>
+      <div class="text-center text-3xl font-bold tabular-nums mb-2" id="speedDialogReadout">1.00×</div>
+      <label for="speedRange" class="sr-only">Speed from 0.5x to 3.0x</label>
+      <input id="speedRange" type="range" min="0.5" max="3.0" step="0.05" value="1.0" class="player-slider mb-4" />
+      <div class="grid grid-cols-4 gap-2" id="speedPresets"></div>
+      <div class="mt-4 flex items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+        <span id="speedScopeNote">Saved per book</span>
+        <button type="button" id="resetBookSpeedBtn" class="hidden text-[var(--primary)] font-medium hover:underline">Use default</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sleepDialog" closedby="any" aria-labelledby="sleepDialogTitle" class="rounded-2xl bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] p-0 w-[min(92vw,340px)] shadow-2xl">
+    <div class="p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 id="sleepDialogTitle" class="text-base font-semibold">Sleep Timer</h2>
+        <form method="dialog"><button type="submit" class="px-2 py-1 text-xs rounded-lg hover:bg-[var(--background)] text-[var(--muted-foreground)]">Close</button></form>
+      </div>
+      <div class="flex flex-col gap-1.5" id="sleepOptions"></div>
+      <button type="button" id="extendSleepBtn" class="hidden mt-3 w-full py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Extend +15 minutes</button>
+    </div>
+  </dialog>
+
+  <dialog id="connectDialog" closedby="any" aria-labelledby="connectDialogTitle" class="rounded-2xl bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] p-0 w-[min(94vw,440px)] shadow-2xl">
+    <div class="p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 id="connectDialogTitle" class="text-base font-semibold">Connect Audiobookshelf</h2>
+        <form method="dialog"><button type="submit" class="px-2 py-1 text-xs rounded-lg hover:bg-[var(--background)] text-[var(--muted-foreground)]">Close</button></form>
+      </div>
+      <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+        Connect to your self-hosted Audiobookshelf server (REST API). If your server blocks browser CORS requests, use the desktop/Android Flutter build in the workspace.
+      </p>
+      <form id="absConnectForm" class="space-y-3">
+        <div>
+          <label for="absUrl" class="block text-xs font-medium mb-1">Server URL</label>
+          <input id="absUrl" type="url" required placeholder="https://abs.example.com" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="absUser" class="block text-xs font-medium mb-1">Username</label>
+            <input id="absUser" type="text" placeholder="admin" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]" />
+          </div>
+          <div>
+            <label for="absPass" class="block text-xs font-medium mb-1">Password</label>
+            <input id="absPass" type="password" placeholder="••••••••" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]" />
+          </div>
+        </div>
+        <div>
+          <label for="absToken" class="block text-xs font-medium mb-1">Or API Token (optional)</label>
+          <input id="absToken" type="password" placeholder="JWT / API token" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]" />
+        </div>
+        <p id="absStatusMsg" class="text-xs hidden rounded-lg px-3 py-2 border"></p>
+        <div class="flex items-center justify-between pt-2">
+          <button type="button" id="absDisconnectBtn" class="hidden px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--error)]">Disconnect</button>
+          <button type="submit" class="ml-auto px-4 py-2 rounded-lg text-sm font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Connect &amp; Sync</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <p id="statusLive" role="status" class="sr-only"></p>
+  <div id="toastBanner" class="fixed bottom-32 sm:bottom-24 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200 px-4 py-2 rounded-full bg-[var(--foreground)] text-[var(--background)] text-xs font-medium shadow-lg"></div>
+
+  <script>
+    // ---------- Dialog light-dismiss fallback ----------
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e, d) => {
+        const r = d.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      document.querySelectorAll('dialog[closedby="any"]').forEach((d) => {
+        let down = false;
+        d.addEventListener('pointerdown', (e) => { down = outside(e, d); });
+        d.addEventListener('pointerup', (e) => { if (down && outside(e, d)) d.close(); });
+      });
+    }
+
+    // ---------- IndexedDB for imported audio persistence ----------
+    const IDB_NAME = 'audiobooks_local_files_v1';
+    function openIdb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'id' });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function idbPut(record) {
+      try {
+        const db = await openIdb();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('files', 'readwrite');
+          tx.objectStore('files').put(record);
+          tx.oncomplete = res;
+          tx.onerror = () => rej(tx.error);
+        });
+      } catch (_) {}
+    }
+    async function idbGetAll() {
+      try {
+        const db = await openIdb();
+        return await new Promise((res, rej) => {
+          const tx = db.transaction('files', 'readonly');
+          const req = tx.objectStore('files').getAll();
+          req.onsuccess = () => res(req.result || []);
+          req.onerror = () => rej(req.error);
+        });
+      } catch (_) { return []; }
+    }
+    async function idbDelete(id) {
+      try {
+        const db = await openIdb();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('files', 'readwrite');
+          tx.objectStore('files').delete(id);
+          tx.oncomplete = res;
+          tx.onerror = () => rej(tx.error);
+        });
+      } catch (_) {}
+    }
+
+    // ---------- Pure-JS M4B / MP4 Nero `chpl` Chapter Parser ----------
+    async function parseM4bChapters(file) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!['m4b', 'm4a', 'mp4'].includes(ext)) return [];
+      try {
+        // Read head (and tail if small enough) to locate moov/udta/chpl atoms
+        const limit = Math.min(file.size, 8 * 1024 * 1024);
+        const buf = await file.slice(0, limit).arrayBuffer();
+        let chapters = extractChpl(buf);
+        if (!chapters.length && file.size > limit) {
+          const tail = await file.slice(Math.max(0, file.size - limit)).arrayBuffer();
+          chapters = extractChpl(tail);
+        }
+        return chapters;
+      } catch (_) { return []; }
+    }
+    function extractChpl(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+      const view = new DataView(arrayBuffer);
+      const dec = new TextDecoder('utf-8');
+      for (let i = 4; i + 12 < bytes.length; i++) {
+        // Match atom type 'chpl'
+        if (bytes[i] === 0x63 && bytes[i + 1] === 0x68 && bytes[i + 2] === 0x70 && bytes[i + 3] === 0x6c) {
+          const boxSize = view.getUint32(i - 4);
+          if (boxSize < 16 || i - 4 + boxSize > bytes.length) continue;
+          const version = bytes[i + 4];
+          let pos = version === 1 ? i + 12 : i + 8;
+          if (pos >= bytes.length) continue;
+          const count = version === 1 ? bytes[pos++] : bytes[pos++];
+          const list = [];
+          for (let c = 0; c < count && pos + 9 <= bytes.length; c++) {
+            // 64-bit timestamp in 100-nanosecond units
+            const high = view.getUint32(pos);
+            const low = view.getUint32(pos + 4);
+            pos += 8;
+            const startSec = ((high * 4294967296) + low) / 1e7;
+            const titleLen = bytes[pos++];
+            if (pos + titleLen > bytes.length) break;
+            const title = dec.decode(bytes.subarray(pos, pos + titleLen)).trim() || `Chapter ${c + 1}`;
+            pos += titleLen;
+            list.push({ title, start: startSec, duration: 0, excerpt: '' });
+          }
+          if (list.length > 0) return list;
+        }
+      }
+      return [];
+    }
+
+    // ---------- Original Demo Library & Collections ----------
+    const DEMO_BOOKS = [
+      { id: 'lantern-coast', title: 'Lanterns of the Salt Coast', author: 'Nadia Okafor', narrator: 'David Mensah', genre: 'Fiction', year: 2024, series: { name: 'Tidekeeper Cycle', num: '1' }, colors: ['#0f4c5c', '#1f7a8c'], ambient: ['#0f3c49', '#092028'], sizeMB: 284, addedDaysAgo: 2, description: 'When a retired lighthouse engineer maps an unrecorded tidal inlet, she discovers a centuries-old weather ledger kept in brass cylinders along the cliffside.', chapters: [
+        { title: 'Chapter 1: Low Tide at Meridian', duration: 920, excerpt: 'At first light the harbor water lay like hammered pewter, carrying the scent of kelp and cold iron across the breakwater.' },
+        { title: 'Chapter 2: The Glass Cylinder', duration: 1080, excerpt: 'Wedged behind a loose lintel above the cistern door sat a narrow tube sealed with beeswax.' },
+        { title: 'Chapter 3: Soundings North', duration: 960, excerpt: 'The skiff pushed past the buoy line as gulls folded their wings against the wind.' },
+        { title: 'Chapter 4: Keepers of the Log', duration: 1140, excerpt: 'Three generations had signed the margin in careful cursive, each leaving a warning about autumn fog.' }
+      ]},
+      { id: 'glass-barometer', title: 'The Glass Barometer', author: 'Nadia Okafor', narrator: 'David Mensah', genre: 'Fiction', year: 2025, series: { name: 'Tidekeeper Cycle', num: '2' }, colors: ['#2b4c7e', '#4c72b0'], ambient: ['#1c3254', '#0f1b2e'], sizeMB: 312, addedDaysAgo: 1, description: 'The sequel follows Mara inland to the archive observatory where missing coastal notebooks were sealed during the winter of 1911.', chapters: [
+        { title: 'Chapter 1: The High Archive', duration: 840, excerpt: 'Cedar drawers lined the mezzanine beneath a ribbed skylight humming softly with warm steam.' },
+        { title: 'Chapter 2: Ink and Salt', duration: 1120, excerpt: 'Under the magnifying lamp, tiny flecks of sea crystal glittered along the spine.' },
+        { title: 'Chapter 3: Winter Calibration', duration: 990, excerpt: 'The mercury column trembled before the wind even reached the ridge.' }
+      ]},
+      { id: 'orbital-garden', title: 'Botany in Low Orbit', author: 'Kenji Takahashi', narrator: 'Priya Nair', genre: 'Science Fiction', year: 2025, series: { name: 'Glass Ring', num: '1' }, colors: ['#1e4d3b', '#3a8b68'], ambient: ['#143629', '#0b1e17'], sizeMB: 410, addedDaysAgo: 5, description: 'Aboard the agricultural station Halcyon Four, a stubborn seed archivist races to stabilize an heirloom orchard before losing relay range.', chapters: [
+        { title: 'Chapter 1: Morning Mist on Deck C', duration: 1050, excerpt: 'Without gravity to pull droplets downward, the citrus sprinklers hung silver spheres along the trellis.' },
+        { title: 'Chapter 2: Root Systems', duration: 1200, excerpt: 'Haru tapped the sensor panel and smiled; oxygen output had doubled overnight.' },
+        { title: 'Chapter 3: Relay Window', duration: 980, excerpt: 'Forty-two minutes remained before the planet slid across the optical dish.' }
+      ]},
+      { id: 'harbor-nights', title: 'Postcards from Sector Seven', author: 'Kenji Takahashi', narrator: 'Priya Nair', genre: 'Science Fiction', year: 2026, series: { name: 'Glass Ring', num: '2' }, colors: ['#2a3c63', '#4967a3'], ambient: ['#1b2742', '#0f1626'], sizeMB: 375, addedDaysAgo: 0, description: 'Dispatches from the outer cargo docks of the Glass Ring, where courier pilots trade shortwave stories between burns.', chapters: [
+        { title: 'Chapter 1: Docking Clamp Two', duration: 940, excerpt: 'A gentle chime echoed through the bulkhead as the tug released its magnetic grapple.' },
+        { title: 'Chapter 2: Midnight Radio', duration: 1090, excerpt: 'Across channel twelve, three crews argued warmly over the best noodle recipe in low gravity.' }
+      ]},
+      { id: 'clockwork-orchard', title: 'Quiet Machines', author: 'Elena Lindholm', narrator: 'Thomas Reid', genre: 'Non-Fiction', year: 2023, series: null, colors: ['#5a3d2b', '#9c6644'], ambient: ['#3d291d', '#211610'], sizeMB: 245, addedDaysAgo: 10, description: 'An accessible tour of mechanical calculators, Jacquard looms, and acoustic instruments shaped around human feedback.', chapters: [
+        { title: 'Chapter 1: Gears That Listen', duration: 900, excerpt: 'Before screens flickered on desks, a craftsman knew whether a lathe was calibrated by its steady hum.' },
+        { title: 'Chapter 2: Punched Paper Music', duration: 1110, excerpt: 'A ribbon of cardboard carried melodies across parlors long before magnetic tape.' }
+      ]},
+      { id: 'atlas-of-winds', title: 'Atlas of Borrowed Winds', author: 'Mateo Alvarez', narrator: 'Sofia Reyes', genre: 'History', year: 2024, series: null, colors: ['#6b2d3e', '#a94863'], ambient: ['#471d29', '#260f16'], sizeMB: 368, addedDaysAgo: 8, description: 'From monsoon trade sails to alpine glider routes, how cartographers learned to draw invisible rivers of moving air.', chapters: [
+        { title: 'Chapter 1: Naming the Trades', duration: 1200, excerpt: 'Nearly every logbook agreed on the latitude where the sails suddenly filled.' },
+        { title: 'Chapter 2: Isobars', duration: 1020, excerpt: 'Connecting equal pressures with smooth curves transformed guesswork into forecast.' }
+      ]},
+      { id: 'cinder-foundry', title: 'The Amber Foundry', author: 'Claire Bennett', narrator: 'Gareth Cole', genre: 'Fantasy', year: 2026, series: { name: 'Kilnwrights', num: '1' }, colors: ['#7c4d0f', '#c9821f'], ambient: ['#4f3008', '#2b1904'], sizeMB: 492, addedDaysAgo: 3, description: 'In a valley heated by subterranean vents, an apprentice glassmaker discovers a glaze that captures stray echoes inside lantern panes.', chapters: [
+        { title: 'Chapter 1: Furnace Four', duration: 1180, excerpt: 'Even on winter mornings the bricks kept a quiet orange pulse beneath the ash.' },
+        { title: 'Chapter 2: A Resonant Pane', duration: 1020, excerpt: 'When Theo tapped the cooled edge, the glass answered with a laugh from the previous evening.' }
+      ]},
+      { id: 'deep-timber', title: 'Field Notes from Deep Timber', author: 'Hannah Osei', narrator: 'Hannah Osei', genre: 'Science', year: 2022, series: null, colors: ['#2e3b4e', '#52688f'], ambient: ['#1f2936', '#11161e'], sizeMB: 215, addedDaysAgo: 19, description: 'Four seasons in an old-growth watershed documenting fungal networks, rain interception, and acoustic recovery after dusk.', chapters: [
+        { title: 'Chapter 1: Listening at Four AM', duration: 780, excerpt: 'Rain does not hit a forest floor all at once; first it writes a slow tempo on cedar needles.' },
+        { title: 'Chapter 2: Threads Under Moss', duration: 960, excerpt: 'Beneath a single boot print lie miles of microscopic filaments exchanging nutrients.' }
+      ]}
+    ];
+
+    const DEMO_COLLECTIONS = [
+      { id: 'col-coastal', name: 'Quiet Evenings', ids: ['lantern-coast', 'glass-barometer', 'deep-timber'] },
+      { id: 'col-space', name: 'Orbit & Craft', ids: ['orbital-garden', 'harbor-nights', 'clockwork-orchard'] }
+    ];
+
+    const TRENDING_LISTS = [
+      { title: 'Titles of the Week', items: ['cinder-foundry', 'harbor-nights', 'lantern-coast', 'glass-barometer', 'orbital-garden'] },
+      { title: 'Science & History Picks', items: ['atlas-of-winds', 'deep-timber', 'clockwork-orchard'] }
+    ];
+
+    // ---------- Persistent State ----------
+    const STORE_KEY = 'audiobooks_player_state_v2';
+    function defaultDays() {
+      const days = {};
+      const now = new Date();
+      for (let i = 0; i < 84; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const k = dayKey(d);
+        if (i === 0) days[k] = 1440;
+        else if (i < 6) days[k] = 1200 + (i % 3) * 900;
+        else if (i % 3 === 0 || i % 5 === 0) days[k] = 600 + ((i * 37) % 3600);
+      }
+      return days;
+    }
+    function dayKey(d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return {
+        progress: {
+          'lantern-coast': { chapterIndex: 1, offset: 340, updatedAt: Date.now() - 3600e3, finished: false },
+          'orbital-garden': { chapterIndex: 0, offset: 480, updatedAt: Date.now() - 7200e3, finished: false },
+          'clockwork-orchard': { chapterIndex: 1, offset: 1110, updatedAt: Date.now() - 86400e3 * 4, finished: true }
+        },
+        bookSpeeds: {},
+        defaultSpeed: 1.0,
+        planned: ['glass-barometer', 'cinder-foundry', 'atlas-of-winds'],
+        downloaded: ['lantern-coast', 'clockwork-orchard'],
+        bookmarks: {
+          'lantern-coast': [{ id: 'bm1', chapterIndex: 1, offset: 220, note: 'Beeswax seal description', createdAt: Date.now() - 86400e3 }]
+        },
+        notes: { 'clockwork-orchard': { rating: 5, text: 'Loved the acoustic feedback chapter.' } },
+        dailyMinutes: defaultDays(),
+        goals: { dailyMin: 30, yearlyBooks: 12 },
+        profile: { name: 'Listener', avatarUrl: '', bannerUrl: '', streakDays: 6 },
+        settings: { autoDeleteCompleted: false, smartRewind: true, voiceBoost: false, speechEnabled: true },
+        abs: { url: '', username: '', connected: false }
+      };
+    }
+    let state = loadState();
+    let customBooks = [];
+    let absBooks = [];
+    function saveState() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (_) {} }
+
+    // ---------- Helpers ----------
+    const allBooks = () => [...customBooks, ...absBooks, ...DEMO_BOOKS];
+    const getBook = (id) => allBooks().find((b) => b.id === id) || null;
+    const bookDuration = (b) => b.chapters.reduce((s, c) => s + Math.max(0, c.duration || 0), 0);
+    function bookElapsed(b) {
+      const p = state.progress[b.id];
+      if (!p) return 0;
+      if (p.finished) return bookDuration(b);
+      let t = 0;
+      for (let i = 0; i < (p.chapterIndex || 0) && i < b.chapters.length; i++) t += b.chapters[i].duration;
+      return Math.min(bookDuration(b), t + (p.offset || 0));
+    }
+    const bookPercent = (b) => { const d = bookDuration(b); return d > 0 ? Math.min(100, Math.round((bookElapsed(b) / d) * 100)) : 0; };
+    function nextInSeries(book) {
+      if (!book?.series) return null;
+      const cur = Number(book.series.num);
+      return allBooks()
+        .filter((b) => b.id !== book.id && b.series?.name === book.series.name && Number(b.series.num) > cur)
+        .sort((a, b) => Number(a.series.num) - Number(b.series.num))[0] || null;
+    }
+    function fmtTime(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+    }
+    function fmtDurationShort(sec) {
+      sec = Math.max(0, Math.round(sec || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function safeUrl(u) { try { const p = new URL(u); return (p.protocol === 'https:' || p.protocol === 'http:') ? p.href : ''; } catch (_) { return ''; } }
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      document.getElementById('statusLive').textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.style.opacity = '0'; }, 2300);
+    }
+    function coverHtml(book, sizeClass = 'w-full aspect-square') {
+      if (book.coverUrl) return `<img src="${esc(book.coverUrl)}" alt="${esc(book.title)} cover" class="${sizeClass} object-cover block" loading="lazy" />`;
+      const [c1, c2] = book.colors || ['#0f4c5c', '#1f7a8c'];
+      const initials = book.title.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+      return `<div class="${sizeClass} relative flex flex-col justify-between p-3 text-white select-none overflow-hidden" style="background: linear-gradient(135deg, ${c1}, ${c2});">
+        <div class="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/10"></div>
+        <div class="absolute -left-5 -bottom-8 w-28 h-28 rounded-full bg-black/15"></div>
+        <span class="relative text-xs uppercase tracking-widest opacity-80 font-medium truncate">${esc(book.genre || 'Audio')}</span>
+        <div class="relative"><div class="text-2xl font-bold leading-none opacity-30 mb-1">${esc(initials)}</div><div class="text-xs font-semibold leading-tight line-clamp-2">${esc(book.title)}</div></div>
+      </div>`;
+    }
+    const ICONS = {
+      home: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`,
+      library: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+      recommended: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+      trending: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`,
+      downloads: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+      profile: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+      settings: `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>`,
+      play: `<svg class="w-5 h-5 translate-x-0.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+      pause: `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`
+    };
+
+    // ---------- Web Audio Voice Boost (DynamicsCompressorNode) ----------
+    const realAudio = document.getElementById('realAudio');
+    let audioCtx = null, compressor = null, boostGain = null;
+    function ensureAudioGraph() {
+      if (audioCtx) return;
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaElementSource(realAudio);
+        compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -24;
+        compressor.ratio.value = 4;
+        boostGain = audioCtx.createGain();
+        boostGain.gain.value = 1.0;
+        src.connect(compressor);
+        compressor.connect(boostGain);
+        boostGain.connect(audioCtx.destination);
+        applyVoiceBoost();
+      } catch (_) {}
+    }
+    function applyVoiceBoost() {
+      const on = Boolean(state.settings.voiceBoost);
+      if (compressor && boostGain) {
+        compressor.ratio.value = on ? 8 : 1;
+        compressor.threshold.value = on ? -30 : 0;
+        boostGain.gain.value = on ? 1.35 : 1.0;
+      }
+      const btn = document.getElementById('npVoiceBoostBtn');
+      if (btn) btn.textContent = `Voice Boost: ${on ? 'On' : 'Off'}`;
+    }
+
+    // ---------- Player Engine ----------
+    let player = {
+      bookId: 'lantern-coast',
+      chapterIndex: 1,
+      offset: 340,
+      playing: false,
+      speed: state.bookSpeeds['lantern-coast'] || state.defaultSpeed || 1.0,
+      sleepMode: null,
+      simTimerId: null,
+      lastTick: 0,
+      pausedAt: null,
+      isRealAudio: false,
+      pendingNextBookId: null
+    };
+    if (state.progress[player.bookId]) {
+      player.chapterIndex = state.progress[player.bookId].chapterIndex || 0;
+      player.offset = state.progress[player.bookId].offset || 0;
+    }
+
+    function stopSpeech() { try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (_) {} }
+    function startSpeech() {
+      stopSpeech();
+      if (!state.settings.speechEnabled || !('speechSynthesis' in window)) return;
+      const b = getBook(player.bookId);
+      if (!b || b.audioUrl) return;
+      const ch = b.chapters[player.chapterIndex];
+      if (!ch?.excerpt) return;
+      try {
+        const u = new SpeechSynthesisUtterance(`${ch.title}. ${ch.excerpt}`);
+        u.rate = Math.min(2.5, Math.max(0.5, player.speed));
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }
+    function loadBook(bookId, chIdx = null, off = null, autoPlay = true) {
+      const b = getBook(bookId);
+      if (!b) return;
+      const same = player.bookId === bookId;
+      const saved = state.progress[bookId];
+      player.bookId = bookId;
+      player.chapterIndex = chIdx !== null ? chIdx : (saved && !saved.finished ? saved.chapterIndex || 0 : 0);
+      player.offset = off !== null ? off : (saved && !saved.finished ? saved.offset || 0 : 0);
+      player.speed = state.bookSpeeds[bookId] ?? state.defaultSpeed ?? 1.0;
+      player.isRealAudio = Boolean(b.audioUrl);
+      player.pausedAt = null;
+      if (player.isRealAudio) {
+        stopSpeech();
+        clearInterval(player.simTimerId);
+        if (!same || realAudio.src !== b.audioUrl) realAudio.src = b.audioUrl;
+        realAudio.preservesPitch = true;
+        realAudio.playbackRate = player.speed;
+        realAudio.volume = 1;
+        realAudio.currentTime = Math.max(0, player.offset);
+      } else realAudio.pause();
+      updatePlayerUI();
+      if (autoPlay) play(); else pause();
+    }
+    function play() {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      // Smart rewind on resume
+      if (state.settings.smartRewind && player.pausedAt && player.offset > 5) {
+        const awaySec = (Date.now() - player.pausedAt) / 1000;
+        const back = awaySec >= 3600 ? 30 : awaySec >= 600 ? 15 : awaySec >= 120 ? 5 : 0;
+        if (back > 0) {
+          player.offset = Math.max(0, player.offset - back);
+          if (player.isRealAudio) realAudio.currentTime = player.offset;
+          showToast(`Smart rewind: -${back}s`);
+        }
+      }
+      player.pausedAt = null;
+      player.playing = true;
+      if (player.isRealAudio) {
+        ensureAudioGraph();
+        if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+        realAudio.volume = 1;
+        realAudio.preservesPitch = true;
+        realAudio.playbackRate = player.speed;
+        realAudio.play().catch(() => { player.playing = false; updatePlayerUI(); showToast('Tap Play again to start audio'); });
+      } else {
+        player.lastTick = performance.now();
+        clearInterval(player.simTimerId);
+        player.simTimerId = setInterval(simTick, 250);
+        startSpeech();
+      }
+      updatePlayerUI();
+      if (currentTab === 'home' && !currentDetail) renderMain();
+    }
+    function pause() {
+      player.playing = false;
+      player.pausedAt = Date.now();
+      realAudio.pause();
+      realAudio.volume = 1;
+      clearInterval(player.simTimerId);
+      stopSpeech();
+      persistProgress();
+      updatePlayerUI();
+      if (currentTab === 'home' && !currentDetail) renderMain();
+    }
+    function togglePlayBook(id) {
+      if (player.bookId === id && player.playing) pause();
+      else if (player.bookId === id) play();
+      else loadBook(id, null, null, true);
+    }
+    function recordListeningDay(dt) {
+      const k = dayKey(new Date());
+      state.dailyMinutes[k] = (state.dailyMinutes[k] || 0) + dt;
+    }
+    function simTick() {
+      if (!player.playing || player.isRealAudio) return;
+      const b = getBook(player.bookId);
+      if (!b) return;
+      const now = performance.now();
+      const dt = Math.min(2, (now - player.lastTick) / 1000);
+      player.lastTick = now;
+      recordListeningDay(dt);
+      player.offset += dt * player.speed;
+      const ch = b.chapters[player.chapterIndex];
+      if (ch && player.offset >= ch.duration) {
+        if (player.sleepMode === 'chapter') {
+          player.offset = ch.duration;
+          clearSleepTimer();
+          pause();
+          showToast('Sleep timer stopped at end of chapter');
+          return;
+        }
+        if (player.chapterIndex < b.chapters.length - 1) {
+          player.chapterIndex++;
+          player.offset = 0;
+          startSpeech();
+        } else {
+          player.offset = ch.duration;
+          finishBookFlow(b);
+          return;
+        }
+      }
+      checkSleepTimer();
+      if (Math.floor(player.offset) % 3 === 0) persistProgress();
+      updatePlayerUI();
+    }
+    function finishBookFlow(b) {
+      markFinished(b.id, true);
+      pause();
+      const next = nextInSeries(b);
+      if (next) {
+        player.pendingNextBookId = next.id;
+        document.getElementById('nextSeriesText').textContent = `Up next in ${b.series.name}: ${next.title}`;
+        document.getElementById('nextSeriesBanner').classList.remove('hidden');
+      } else showToast(`Finished "${b.title}"`);
+    }
+    realAudio.addEventListener('timeupdate', () => {
+      if (!player.isRealAudio) return;
+      const b = getBook(player.bookId);
+      if (!b) return;
+      const t = realAudio.currentTime || 0;
+      // Map linear time onto parsed chapters (for M4B multi-chapter files!)
+      let acc = 0, idx = 0;
+      for (let i = 0; i < b.chapters.length; i++) {
+        const d = b.chapters[i].duration || 0;
+        if (t < acc + d || i === b.chapters.length - 1) { idx = i; break; }
+        acc += d;
+      }
+      player.chapterIndex = idx;
+      player.offset = Math.max(0, t - acc);
+      checkSleepTimer();
+      updatePlayerUI();
+    });
+    realAudio.addEventListener('ended', () => { const b = getBook(player.bookId); if (b) finishBookFlow(b); });
+
+    function seekChapterOffset(offSec) {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      const ch = b.chapters[player.chapterIndex];
+      player.offset = Math.max(0, Math.min(ch.duration, offSec));
+      if (player.isRealAudio) {
+        let base = 0;
+        for (let i = 0; i < player.chapterIndex; i++) base += b.chapters[i].duration;
+        realAudio.currentTime = base + player.offset;
+      }
+      persistProgress();
+      updatePlayerUI();
+    }
+    function skip(delta) {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      let target = player.offset + delta, idx = player.chapterIndex;
+      while (target < 0 && idx > 0) { idx--; target += b.chapters[idx].duration; }
+      while (idx < b.chapters.length - 1 && target > b.chapters[idx].duration) { target -= b.chapters[idx].duration; idx++; }
+      player.chapterIndex = idx;
+      player.offset = Math.max(0, Math.min(b.chapters[idx].duration, target));
+      if (player.isRealAudio) {
+        let base = 0;
+        for (let i = 0; i < idx; i++) base += b.chapters[i].duration;
+        realAudio.currentTime = base + player.offset;
+      } else if (player.playing) startSpeech();
+      persistProgress();
+      updatePlayerUI();
+    }
+    function jumpChapter(idx) {
+      const b = getBook(player.bookId);
+      if (!b || idx < 0 || idx >= b.chapters.length) return;
+      player.chapterIndex = idx;
+      player.offset = 0;
+      if (player.isRealAudio) {
+        let base = 0;
+        for (let i = 0; i < idx; i++) base += b.chapters[i].duration;
+        realAudio.currentTime = base;
+      } else if (player.playing) startSpeech();
+      persistProgress();
+      updatePlayerUI();
+    }
+    function setSpeed(spd) {
+      player.speed = Math.max(0.5, Math.min(3.0, Math.round(spd * 20) / 20));
+      state.bookSpeeds[player.bookId] = player.speed;
+      if (player.isRealAudio) { realAudio.preservesPitch = true; realAudio.playbackRate = player.speed; }
+      else if (player.playing) startSpeech();
+      saveState();
+      updatePlayerUI();
+    }
+    function resetBookSpeed() {
+      delete state.bookSpeeds[player.bookId];
+      player.speed = state.defaultSpeed || 1.0;
+      if (player.isRealAudio) realAudio.playbackRate = player.speed;
+      saveState();
+      updatePlayerUI();
+      showToast(`Reset to default ${player.speed.toFixed(2)}×`);
+    }
+    function persistProgress() {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      state.progress[b.id] = { chapterIndex: player.chapterIndex, offset: Math.round(player.offset), updatedAt: Date.now(), finished: false };
+      saveState();
+    }
+    function markFinished(id, done) {
+      const b = getBook(id);
+      if (!b) return;
+      state.progress[id] = {
+        chapterIndex: done ? b.chapters.length - 1 : 0,
+        offset: done ? b.chapters[b.chapters.length - 1].duration : 0,
+        updatedAt: Date.now(),
+        finished: done
+      };
+      if (done && state.settings.autoDeleteCompleted) state.downloaded = state.downloaded.filter((x) => x !== id);
+      saveState();
+      render();
+    }
+    function setSleepTimer(mode) {
+      if (mode === null) { clearSleepTimer(); showToast('Sleep timer off'); }
+      else if (mode === 'chapter') { player.sleepMode = 'chapter'; showToast('Sleep timer: end of chapter'); }
+      else { player.sleepMode = Date.now() + mode * 60e3; showToast(`Sleep timer: ${mode} min`); }
+      realAudio.volume = 1;
+      updatePlayerUI();
+    }
+    function extendSleepTimer(mins) {
+      const base = typeof player.sleepMode === 'number' && player.sleepMode > Date.now() ? player.sleepMode : Date.now();
+      player.sleepMode = base + mins * 60e3;
+      realAudio.volume = 1;
+      showToast(`Extended sleep timer +${mins} min`);
+      updatePlayerUI();
+    }
+    function clearSleepTimer() { player.sleepMode = null; realAudio.volume = 1; updatePlayerUI(); }
+    function checkSleepTimer() {
+      if (typeof player.sleepMode !== 'number') return;
+      const leftMs = player.sleepMode - Date.now();
+      if (leftMs <= 0) { clearSleepTimer(); pause(); showToast('Sleep timer paused playback'); }
+      else if (leftMs < 15000 && player.isRealAudio) realAudio.volume = Math.max(0.05, leftMs / 15000);
+    }
+
+    // ---------- Import Audio Files (File Picker + Drag & Drop + M4B Chapters + IndexedDB) ----------
+    async function importAudioFiles(files) {
+      for (const file of files) {
+        const id = 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        const url = URL.createObjectURL(file);
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+        const parsed = await parseM4bChapters(file);
+        const book = {
+          id,
+          title: cleanTitle,
+          author: 'Local File',
+          narrator: file.type || 'Audio',
+          genre: 'Imported',
+          year: new Date().getFullYear(),
+          series: null,
+          colors: ['#006C84', '#004352'],
+          ambient: ['#004657', '#001e26'],
+          sizeMB: Math.max(1, Math.round(file.size / (1024 * 1024))),
+          addedDaysAgo: 0,
+          audioUrl: url,
+          description: `Imported locally from ${file.name}.${parsed.length ? ` Parsed ${parsed.length} embedded M4B chapters.` : ''}`,
+          chapters: parsed.length ? parsed : [{ title: cleanTitle, duration: 600, excerpt: '' }]
+        };
+        customBooks.unshift(book);
+        // Save blob to IndexedDB so it survives page reloads
+        idbPut({ id, name: file.name, type: file.type, size: file.size, blob: file, meta: { ...book, audioUrl: null } });
+        const probe = new Audio();
+        probe.preload = 'metadata';
+        probe.src = url;
+        probe.onloadedmetadata = () => {
+          if (isFinite(probe.duration) && probe.duration > 0) {
+            if (parsed.length) {
+              for (let i = 0; i < book.chapters.length; i++) {
+                const nextStart = i < book.chapters.length - 1 ? book.chapters[i + 1].start : probe.duration;
+                book.chapters[i].duration = Math.max(1, nextStart - book.chapters[i].start);
+              }
+            } else {
+              book.chapters[0].duration = probe.duration;
+            }
+            render();
+            updatePlayerUI();
+          }
+        };
+        loadBook(id, 0, 0, true);
+      }
+      showToast(`Imported ${files.length} audio file${files.length > 1 ? 's' : ''} (saved locally)`);
+      openFullPlayer();
+    }
+    async function restoreImportedFiles() {
+      const records = await idbGetAll();
+      records.forEach((rec) => {
+        if (!rec.blob || !rec.meta) return;
+        customBooks.push({ ...rec.meta, audioUrl: URL.createObjectURL(rec.blob) });
+      });
+      if (records.length) render();
+    }
+
+    // ---------- Slider Sync & Player UI ----------
+    function syncSlider(el) {
+      el.style.setProperty('--attr-min', el.min || 0);
+      el.style.setProperty('--attr-max', el.max || 100);
+      el.style.setProperty('--control-value', el.value);
+    }
+    function updatePlayerUI() {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      const ch = b.chapters[player.chapterIndex] || b.chapters[0];
+      const totalDur = bookDuration(b);
+      let elapsedBook = 0;
+      for (let i = 0; i < player.chapterIndex; i++) elapsedBook += b.chapters[i].duration;
+      elapsedBook += player.offset;
+      const remBook = Math.max(0, totalDur - elapsedBook);
+      const remChap = Math.max(0, ch.duration - player.offset);
+      const pct = totalDur > 0 ? Math.min(100, (elapsedBook / totalDur) * 100) : 0;
+
+      document.getElementById('miniCover').innerHTML = coverHtml(b, 'w-full h-full');
+      document.getElementById('miniTitle').textContent = b.title;
+      document.getElementById('miniSubtitle').textContent = `${ch.title} · ${fmtDurationShort(remChap / player.speed)} left in ch. · ${fmtDurationShort(remBook / player.speed)} left`;
+      document.getElementById('miniProgressBar').style.width = `${pct.toFixed(1)}%`;
+      const miniPlay = document.getElementById('miniPlayBtn');
+      miniPlay.innerHTML = player.playing ? ICONS.pause : ICONS.play;
+      miniPlay.setAttribute('aria-label', player.playing ? 'Pause' : 'Play');
+
+      const [a1, a2] = b.ambient || ['#1b3640', '#0d1d24'];
+      document.getElementById('npBackdrop').style.background = `radial-gradient(circle at 25% 20%, ${a1} 0%, ${a2} 58%, #070b0d 100%)`;
+      document.getElementById('npCover').innerHTML = coverHtml(b, 'w-full h-full');
+      document.getElementById('npTitle').textContent = b.title;
+      document.getElementById('npAuthor').textContent = b.author;
+      document.getElementById('npChapterTitle').textContent = ch.title;
+      document.getElementById('npHeaderMeta').textContent = b.audioUrl ? (b.chapters.length > 1 ? 'Local M4B · Chapters Parsed' : 'Local Audio File') : 'Demo Audio';
+      document.getElementById('npPlayBtn').innerHTML = player.playing ? ICONS.pause : ICONS.play;
+
+      const scrub = document.getElementById('npScrubber');
+      scrub.max = Math.max(1, Math.round(ch.duration));
+      scrub.value = Math.min(Number(scrub.max), Math.round(player.offset));
+      scrub.setAttribute('aria-valuetext', `${fmtTime(player.offset)} of ${fmtTime(ch.duration)}`);
+      syncSlider(scrub);
+
+      // Bookmark markers on the scrubber!
+      const bms = state.bookmarks[b.id] || [];
+      document.getElementById('scrubberBookmarks').innerHTML = bms
+        .filter((bm) => bm.chapterIndex === player.chapterIndex)
+        .map((bm) => {
+          const leftPct = Math.max(0, Math.min(100, (bm.offset / Math.max(1, ch.duration)) * 100));
+          return `<span title="${esc(bm.note || 'Bookmark')}" class="absolute top-0 bottom-0 w-1 rounded-full bg-amber-300 shadow" style="left:${leftPct.toFixed(1)}%"></span>`;
+        }).join('');
+
+      document.getElementById('npElapsed').textContent = fmtTime(player.offset);
+      document.getElementById('npChapterRemaining').textContent = `-${fmtTime(remChap)}`;
+      document.getElementById('npBookRemaining').textContent = `${fmtDurationShort(remBook / player.speed)} left in book`;
+      document.getElementById('npSpeedBtn').textContent = `${player.speed.toFixed(player.speed % 1 === 0 ? 1 : 2)}× Speed`;
+
+      const sleepLabel = document.getElementById('npSleepLabel');
+      const extBtn = document.getElementById('extendSleepBtn');
+      if (player.sleepMode === 'chapter') { sleepLabel.textContent = 'End of ch.'; extBtn.classList.remove('hidden'); }
+      else if (typeof player.sleepMode === 'number') { sleepLabel.textContent = fmtTime((player.sleepMode - Date.now()) / 1000); extBtn.classList.remove('hidden'); }
+      else { sleepLabel.textContent = 'Sleep'; extBtn.classList.add('hidden'); }
+
+      const hint = document.getElementById('npTranscriptHint');
+      if (!b.audioUrl && ch.excerpt) { hint.textContent = `“${ch.excerpt}”`; hint.classList.remove('hidden'); }
+      else hint.classList.add('hidden');
+
+      document.getElementById('npChapterList').innerHTML = b.chapters.map((c, i) => `
+        <button type="button" data-jump-chapter="${i}" class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/10 ${i === player.chapterIndex ? 'bg-white/15 font-semibold' : 'text-white/80'}">
+          <span class="truncate text-sm">${i === player.chapterIndex ? '▸ ' : ''}${esc(c.title)}</span>
+          <span class="text-xs text-white/60 tabular-nums shrink-0">${fmtTime(c.duration)}</span>
+        </button>`).join('');
+
+      document.getElementById('npBookmarkList').innerHTML = bms.length
+        ? bms.map((bm) => `
+          <div class="rounded-xl bg-black/20 border border-white/10 p-3 flex items-start justify-between gap-2">
+            <button type="button" data-jump-bm="${bm.chapterIndex}:${bm.offset}" class="text-left min-w-0 flex-1">
+              <div class="text-xs font-semibold tabular-nums text-amber-300">${esc(b.chapters[bm.chapterIndex]?.title || 'Chapter')} · ${fmtTime(bm.offset)}</div>
+              <div class="text-xs text-white/75 truncate mt-0.5">${esc(bm.note || 'Bookmark')}</div>
+            </button>
+            <button type="button" data-del-bm="${bm.id}" aria-label="Delete bookmark" class="text-white/50 hover:text-white text-xs px-1">✕</button>
+          </div>`).join('')
+        : `<p class="text-xs text-white/60">No bookmarks yet. Tap Bookmark while listening to pin markers on the scrubber.</p>`;
+
+      applyVoiceBoost();
+    }
+
+    // ---------- Context Menu ----------
+    const ctxMenu = document.getElementById('contextMenu');
+    function openContextMenu(bookId, x, y) {
+      const b = getBook(bookId);
+      if (!b) return;
+      const isPlanned = state.planned.includes(bookId);
+      const isDl = state.downloaded.includes(bookId) || Boolean(b.audioUrl);
+      const isDone = Boolean(state.progress[bookId]?.finished);
+      ctxMenu.innerHTML = [
+        `<button type="button" data-ctx="play:${esc(bookId)}" class="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--background)]">${player.bookId === bookId && player.playing ? 'Pause' : 'Play / Resume'}</button>`,
+        `<button type="button" data-ctx="open:${esc(bookId)}" class="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--background)]">Open book page</button>`,
+        `<button type="button" data-ctx="plan:${esc(bookId)}" class="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--background)]">${isPlanned ? 'Remove from Planned' : 'Add to Planned to Listen'}</button>`,
+        !b.audioUrl ? `<button type="button" data-ctx="dl:${esc(bookId)}" class="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--background)]">${isDl ? 'Remove download' : 'Download offline'}</button>` : '',
+        `<button type="button" data-ctx="done:${esc(bookId)}" class="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--background)]">${isDone ? 'Mark unfinished' : 'Mark finished'}</button>`
+      ].join('');
+      ctxMenu.style.left = `${Math.min(x, window.innerWidth - 230)}px`;
+      ctxMenu.style.top = `${Math.min(y, window.innerHeight - 210)}px`;
+      ctxMenu.classList.remove('hidden');
+    }
+    document.addEventListener('contextmenu', (e) => {
+      const card = e.target.closest('[data-book-card]');
+      if (!card) return;
+      e.preventDefault();
+      openContextMenu(card.dataset.bookCard, e.clientX, e.clientY);
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#contextMenu')) ctxMenu.classList.add('hidden');
+    });
+
+    // ---------- Navigation & Views ----------
+    const NAV_ITEMS = [
+      { id: 'home', label: 'Home' }, { id: 'library', label: 'Library' },
+      { id: 'recommended', label: 'Recommended' }, { id: 'trending', label: 'Trending' },
+      { id: 'downloads', label: 'Downloads' }, { id: 'profile', label: 'Profile' },
+      { id: 'settings', label: 'Settings' }
+    ];
+    let currentTab = 'home', currentDetail = null, navStack = [], sidebarCollapsed = false;
+    let libState = { query: '', genre: 'All', filter: 'All', sort: 'title', view: 'grid' }, trendingView = 'grid';
+
+    function navigate(tab, detail = null) {
+      if (detail) { navStack.push({ tab: currentTab, detail: currentDetail }); currentDetail = detail; }
+      else { navStack = []; currentDetail = null; currentTab = tab; }
+      render();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    function goBack() {
+      const prev = navStack.pop();
+      if (prev) { currentTab = prev.tab; currentDetail = prev.detail; }
+      else currentDetail = null;
+      render();
+    }
+    function renderBookCard(book) {
+      const pct = bookPercent(book), isPlaying = player.bookId === book.id && player.playing, isDone = state.progress[book.id]?.finished;
+      return `<article data-book-card="${esc(book.id)}" class="group flex flex-col min-w-0">
+        <div class="relative rounded-xl overflow-hidden cover-shadow bg-[var(--card)] border border-[var(--border)]">
+          <button type="button" data-open-book="${esc(book.id)}" class="block w-full text-left">${coverHtml(book, 'w-full aspect-square')}</button>
+          <button type="button" data-play-book="${esc(book.id)}" aria-label="${isPlaying ? 'Pause' : 'Play'} ${esc(book.title)}"
+            class="absolute bottom-2.5 left-2.5 w-9 h-9 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] shadow-lg flex items-center justify-center hover:scale-105 transition-transform">
+            ${isPlaying ? ICONS.pause : ICONS.play}
+          </button>
+          ${isDone ? `<span title="Completed" class="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shadow">✓</span>` : ''}
+          ${pct > 0 && !isDone ? `<div class="absolute bottom-0 left-0 right-0 h-1 bg-black/35"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div>` : ''}
+        </div>
+        <button type="button" data-open-book="${esc(book.id)}" class="mt-2 text-left text-sm font-semibold truncate hover:underline">${esc(book.title)}</button>
+        <button type="button" data-open-author="${esc(book.author)}" class="text-left text-xs text-[var(--muted-foreground)] truncate hover:underline">${esc(book.author)}</button>
+      </article>`;
+    }
+
+    function renderHome() {
+      const books = allBooks();
+      const inProg = books.filter((b) => state.progress[b.id] && !state.progress[b.id].finished)
+        .sort((a, b) => (state.progress[b.id].updatedAt || 0) - (state.progress[a.id].updatedAt || 0));
+      const recent = [...books].sort((a, b) => (a.addedDaysAgo ?? 99) - (b.addedDaysAgo ?? 99));
+      return `<div class="space-y-8">
+        ${inProg.length ? `<section><h2 class="text-lg font-bold mb-3">Currently listening</h2><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          ${inProg.map((b) => {
+            const pct = bookPercent(b), rem = fmtDurationShort(Math.max(0, bookDuration(b) - bookElapsed(b)));
+            return `<div data-book-card="${esc(b.id)}" class="flex items-center gap-3.5 p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+              <button type="button" data-open-book="${esc(b.id)}" class="w-16 h-16 rounded-lg overflow-hidden shrink-0 shadow">${coverHtml(b, 'w-full h-full')}</button>
+              <div class="min-w-0 flex-1">
+                <button type="button" data-open-book="${esc(b.id)}" class="block text-sm font-semibold truncate hover:underline text-left w-full">${esc(b.title)}</button>
+                <button type="button" data-open-author="${esc(b.author)}" class="block text-xs text-[var(--muted-foreground)] truncate hover:underline text-left">${esc(b.author)}</button>
+                <div class="mt-2 h-1.5 rounded-full bg-[var(--border)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div>
+                <div class="mt-1 text-xs text-[var(--muted-foreground)] tabular-nums">${pct}% · ${rem} left</div>
+              </div>
+              <button type="button" data-play-book="${esc(b.id)}" aria-label="Play ${esc(b.title)}" class="w-10 h-10 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">${player.bookId === b.id && player.playing ? ICONS.pause : ICONS.play}</button>
+            </div>`;
+          }).join('')}
+        </div></section>` : ''}
+        <section>
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-lg font-bold">Recently added</h2>
+            <button type="button" id="homeImportBtn" class="text-xs font-medium text-[var(--primary)] hover:underline">+ Import or drop audio</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">${recent.map(renderBookCard).join('')}</div>
+        </section>
+      </div>`;
+    }
+
+    function renderLibrary() {
+      const books = allBooks();
+      const genres = ['All', ...new Set(books.map((b) => b.genre).filter(Boolean))];
+      let filtered = books.filter((b) => {
+        if (libState.genre !== 'All' && b.genre !== libState.genre) return false;
+        const p = state.progress[b.id];
+        if (libState.filter === 'In Progress' && (!p || p.finished)) return false;
+        if (libState.filter === 'Finished' && (!p || !p.finished)) return false;
+        if (libState.filter === 'Downloaded' && !state.downloaded.includes(b.id) && !b.audioUrl) return false;
+        if (libState.query) {
+          const q = libState.query.toLowerCase();
+          return b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q) || (b.series?.name || '').toLowerCase().includes(q);
+        }
+        return true;
+      });
+      filtered.sort((a, b) => libState.sort === 'author' ? a.author.localeCompare(b.author) : libState.sort === 'year' ? (b.year || 0) - (a.year || 0) : libState.sort === 'duration' ? bookDuration(b) - bookDuration(a) : a.title.localeCompare(b.title));
+      return `<div class="space-y-5">
+        <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <input id="libSearchInput" type="search" value="${esc(libState.query)}" placeholder="Search title, author, or series…" class="w-full sm:max-w-sm px-3.5 py-2 rounded-xl text-sm bg-[var(--card)] border border-[var(--border)]" />
+          <div class="flex items-center gap-2">
+            <select id="libSortSelect" class="px-3 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)]">
+              <option value="title" ${libState.sort === 'title' ? 'selected' : ''}>Sort: Title</option>
+              <option value="author" ${libState.sort === 'author' ? 'selected' : ''}>Sort: Author</option>
+              <option value="year" ${libState.sort === 'year' ? 'selected' : ''}>Sort: Year</option>
+              <option value="duration" ${libState.sort === 'duration' ? 'selected' : ''}>Sort: Longest</option>
+            </select>
+            <button type="button" id="libViewToggle" class="px-3 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)]">${libState.view === 'grid' ? 'List View' : 'Grid View'}</button>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          ${['All', 'In Progress', 'Finished', 'Downloaded'].map((f) => `<button type="button" data-lib-filter="${f}" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border ${libState.filter === f ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] border-[var(--border)]'}">${f}</button>`).join('')}
+          <span class="h-4 w-px bg-[var(--border)] mx-1 shrink-0"></span>
+          ${genres.map((g) => `<button type="button" data-lib-genre="${esc(g)}" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border ${libState.genre === g ? 'bg-[var(--foreground)] text-[var(--background)] border-transparent' : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted-foreground)]'}">${esc(g)}</button>`).join('')}
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${filtered.length} book${filtered.length === 1 ? '' : 's'} · Right-click any book for quick actions</p>
+        ${libState.view === 'grid'
+          ? `<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">${filtered.map(renderBookCard).join('')}</div>`
+          : `<div class="divide-y divide-[var(--border)] rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">${filtered.map((b) => `<div data-book-card="${esc(b.id)}" class="flex items-center gap-3 p-3"><button type="button" data-open-book="${esc(b.id)}" class="w-12 h-12 rounded-lg overflow-hidden shrink-0">${coverHtml(b, 'w-full h-full')}</button><div class="min-w-0 flex-1"><button type="button" data-open-book="${esc(b.id)}" class="text-sm font-semibold truncate block hover:underline">${esc(b.title)}</button><div class="text-xs text-[var(--muted-foreground)] truncate">${esc(b.author)} · ${fmtDurationShort(bookDuration(b))}</div></div><button type="button" data-play-book="${esc(b.id)}" class="w-9 h-9 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">${player.bookId === b.id && player.playing ? ICONS.pause : ICONS.play}</button></div>`).join('')}</div>`}
+      </div>`;
+    }
+
+    function renderProfile() {
+      const books = allBooks();
+      const inProg = books.filter((b) => state.progress[b.id] && !state.progress[b.id].finished);
+      const completed = books.filter((b) => state.progress[b.id]?.finished);
+      const planned = state.planned.map(getBook).filter(Boolean);
+      const todaySec = state.dailyMinutes[dayKey(new Date())] || 0;
+      const dailyGoal = state.goals?.dailyMin || 30;
+      const yearlyGoal = state.goals?.yearlyBooks || 12;
+      const dailyPct = Math.min(100, Math.round((todaySec / 60 / dailyGoal) * 100));
+      const yearlyPct = Math.min(100, Math.round((completed.length / yearlyGoal) * 100));
+      const circ = 2 * Math.PI * 26;
+      const dashOffset = circ * (1 - dailyPct / 100);
+
+      // Build 12-week heatmap cells
+      const today = new Date();
+      let heatHtml = '';
+      for (let w = 11; w >= 0; w--) {
+        heatHtml += `<div class="flex flex-col gap-1">`;
+        for (let d = 6; d >= 0; d--) {
+          const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (w * 7 + d));
+          const k = dayKey(dt);
+          const min = Math.round((state.dailyMinutes[k] || 0) / 60);
+          const alpha = min <= 0 ? 0 : min < 15 ? 0.25 : min < 30 ? 0.5 : min < 60 ? 0.75 : 1;
+          const bg = alpha === 0 ? 'background:var(--border);' : `background:var(--primary);opacity:${alpha};`;
+          heatHtml += `<span title="${k}: ${min} min" class="w-3 h-3 rounded-[3px] block" style="${bg}"></span>`;
+        }
+        heatHtml += `</div>`;
+      }
+
+      const avatar = safeUrl(state.profile.avatarUrl), banner = safeUrl(state.profile.bannerUrl);
+      return `<div class="space-y-8 max-w-5xl">
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+          <div class="h-32 w-full" style="background:${banner ? `url('${esc(banner)}') center/cover` : 'linear-gradient(125deg,#006C84,#143C46)'};"></div>
+          <div class="px-5 pb-5 -mt-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div class="flex items-end gap-4">
+              <div class="w-20 h-20 rounded-full border-4 border-[var(--card)] overflow-hidden bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center text-2xl font-bold shadow">
+                ${avatar ? `<img src="${esc(avatar)}" alt="Avatar" class="w-full h-full object-cover"/>` : 'L'}
+              </div>
+              <div class="pb-1"><h2 class="text-xl font-bold">${esc(state.profile.name)}</h2><p class="text-xs text-[var(--muted-foreground)]">${state.abs.connected ? 'Synced with server' : 'Local profile'}</p></div>
+            </div>
+            <div class="grid grid-cols-3 gap-6 text-center sm:text-right">
+              <div><div class="text-lg font-bold tabular-nums">${fmtDurationShort(Object.values(state.dailyMinutes).reduce((a, b) => a + b, 0))}</div><div class="text-xs text-[var(--muted-foreground)]">Total</div></div>
+              <div><div class="text-lg font-bold tabular-nums">${state.profile.streakDays}d</div><div class="text-xs text-[var(--muted-foreground)]">Streak</div></div>
+              <div><div class="text-lg font-bold tabular-nums">${completed.length}</div><div class="text-xs text-[var(--muted-foreground)]">Finished</div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Listening Goals Ring & 12-Week Heatmap -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4">
+          <div class="flex items-center gap-5">
+            <svg width="68" height="68" viewBox="0 0 68 68" class="shrink-0" aria-label="Daily listening goal ${dailyPct}%">
+              <circle cx="34" cy="34" r="26" fill="none" stroke="var(--border)" stroke-width="6"/>
+              <circle cx="34" cy="34" r="26" fill="none" stroke="var(--primary)" stroke-width="6" stroke-linecap="round"
+                stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}" transform="rotate(-90 34 34)"/>
+              <text x="34" y="39" text-anchor="middle" fill="var(--foreground)" font-size="13" font-weight="700">${dailyPct}%</text>
+            </svg>
+            <div class="flex-1 min-w-0">
+              <h3 class="text-base font-bold">Listening Goals</h3>
+              <p class="text-xs text-[var(--muted-foreground)] tabular-nums mt-0.5">Today: ${Math.round(todaySec / 60)} / ${dailyGoal} min</p>
+              <div class="mt-2 h-2 rounded-full bg-[var(--border)] overflow-hidden"><div class="h-full bg-emerald-500" style="width:${yearlyPct}%"></div></div>
+              <p class="text-xs text-[var(--muted-foreground)] tabular-nums mt-1">Yearly books: ${completed.length} / ${yearlyGoal}</p>
+            </div>
+          </div>
+          <div>
+            <div class="text-xs text-[var(--muted-foreground)] mb-2">Last 12 weeks</div>
+            <div class="flex gap-1 overflow-x-auto pb-1">${heatHtml}</div>
+          </div>
+        </section>
+
+        <section><h3 class="text-base font-bold mb-3">Currently Listening (${inProg.length})</h3><div class="grid grid-cols-2 sm:grid-cols-4 gap-4">${inProg.map(renderBookCard).join('')}</div></section>
+        <section><h3 class="text-base font-bold mb-3">Planned to Listen (${planned.length})</h3>
+          <div class="divide-y divide-[var(--border)] rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+            ${planned.map((b, i) => `<div class="flex items-center gap-3 p-3"><button type="button" data-open-book="${esc(b.id)}" class="w-11 h-11 rounded-lg overflow-hidden shrink-0">${coverHtml(b, 'w-full h-full')}</button><div class="min-w-0 flex-1"><div class="text-sm font-semibold truncate">${esc(b.title)}</div><div class="text-xs text-[var(--muted-foreground)] truncate">${esc(b.author)}</div></div><div class="flex gap-1"><button type="button" data-plan-move="${i}:-1" ${i === 0 ? 'disabled' : ''} class="px-2 py-1 rounded border border-[var(--border)] text-xs disabled:opacity-30">↑</button><button type="button" data-plan-move="${i}:1" ${i === planned.length - 1 ? 'disabled' : ''} class="px-2 py-1 rounded border border-[var(--border)] text-xs disabled:opacity-30">↓</button><button type="button" data-toggle-planned="${esc(b.id)}" class="px-2 py-1 rounded border border-[var(--border)] text-xs">✕</button></div></div>`).join('')}
+          </div>
+        </section>
+      </div>`;
+    }
+
+    function renderSettings() {
+      return `<div class="space-y-5 max-w-2xl">
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] divide-y divide-[var(--border)]">
+          <div class="p-4 flex items-center justify-between gap-4"><div><div class="text-sm font-medium">Smart rewind on resume</div><div class="text-xs text-[var(--muted-foreground)]">Jumps back 5–30s after pausing for 2+ minutes.</div></div><input id="setSmartRewind" type="checkbox" ${state.settings.smartRewind ? 'checked' : ''} class="w-5 h-5 accent-[var(--primary)]"/></div>
+          <div class="p-4 flex items-center justify-between gap-4"><div><div class="text-sm font-medium">Voice boost &amp; loudness leveling</div><div class="text-xs text-[var(--muted-foreground)]">Uses Web Audio dynamic compression on local/streamed audio.</div></div><input id="setVoiceBoost" type="checkbox" ${state.settings.voiceBoost ? 'checked' : ''} class="w-5 h-5 accent-[var(--primary)]"/></div>
+          <div class="p-4 flex items-center justify-between gap-4"><div><div class="text-sm font-medium">Read demo excerpts aloud</div><div class="text-xs text-[var(--muted-foreground)]">Uses browser speech synthesis for built-in sample books.</div></div><input id="setSpeech" type="checkbox" ${state.settings.speechEnabled ? 'checked' : ''} class="w-5 h-5 accent-[var(--primary)]"/></div>
+          <div class="p-4 flex items-center justify-between gap-4"><div><div class="text-sm font-medium">Auto-delete completed downloads</div><div class="text-xs text-[var(--muted-foreground)]">Clears cached demo entries when marked finished.</div></div><input id="setAutoDel" type="checkbox" ${state.settings.autoDeleteCompleted ? 'checked' : ''} class="w-5 h-5 accent-[var(--primary)]"/></div>
+        </div>
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <h3 class="text-sm font-semibold">Goals</h3>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label for="goalDaily" class="block text-xs text-[var(--muted-foreground)] mb-1">Daily goal (min)</label><input id="goalDaily" type="number" min="5" max="480" value="${state.goals?.dailyMin || 30}" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]"/></div>
+            <div><label for="goalYearly" class="block text-xs text-[var(--muted-foreground)] mb-1">Yearly goal (books)</label><input id="goalYearly" type="number" min="1" max="500" value="${state.goals?.yearlyBooks || 12}" class="w-full px-3 py-2 rounded-lg text-sm bg-[var(--background)] border border-[var(--border)]"/></div>
+          </div>
+          <button type="button" id="saveGoalsBtn" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Save Goals</button>
+        </div>
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <h3 class="text-sm font-semibold">JSON Backup (Notes, Ratings, Bookmarks &amp; Goals)</h3>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="exportBackupBtn" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--background)]">Download JSON Backup</button>
+            <button type="button" id="importBackupBtn" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--background)]">Import JSON Backup</button>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function renderBookDetail(id) {
+      const b = getBook(id);
+      if (!b) return `<p class="text-sm text-[var(--muted-foreground)]">Book not found.</p>`;
+      const isPlanned = state.planned.includes(b.id), isDl = state.downloaded.includes(b.id) || Boolean(b.audioUrl), isDone = Boolean(state.progress[b.id]?.finished);
+      const note = state.notes[b.id] || { rating: 0, text: '' };
+      const seriesBooks = b.series ? allBooks().filter((x) => x.series?.name === b.series.name).sort((a, c) => Number(a.series.num) - Number(c.series.num)) : [];
+      return `<div class="space-y-8 max-w-4xl">
+        <div class="flex flex-col sm:flex-row gap-6">
+          <div class="w-48 h-48 sm:w-56 sm:h-56 rounded-2xl overflow-hidden cover-shadow shrink-0 mx-auto sm:mx-0">${coverHtml(b, 'w-full h-full')}</div>
+          <div class="flex flex-col justify-center min-w-0 flex-1 text-center sm:text-left">
+            ${b.series ? `<div class="text-xs font-semibold text-[var(--primary)] uppercase mb-1">${esc(b.series.name)} · Book ${esc(b.series.num)}</div>` : ''}
+            <h2 class="text-2xl sm:text-3xl font-bold">${esc(b.title)}</h2>
+            <p class="text-sm text-[var(--muted-foreground)] mt-1">By <button type="button" data-open-author="${esc(b.author)}" class="text-[var(--foreground)] font-medium hover:underline">${esc(b.author)}</button> · ${fmtDurationShort(bookDuration(b))}</p>
+            <div class="mt-5 flex flex-wrap justify-center sm:justify-start gap-2">
+              <button type="button" data-play-book="${esc(b.id)}" class="px-5 py-2.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-semibold inline-flex items-center gap-2">${player.bookId === b.id && player.playing ? ICONS.pause : ICONS.play}<span>${player.bookId === b.id && player.playing ? 'Pause' : 'Play'}</span></button>
+              <button type="button" data-toggle-planned="${esc(b.id)}" class="px-4 py-2.5 rounded-full text-xs border border-[var(--border)] bg-[var(--card)]">${isPlanned ? '✓ Planned' : '+ Plan to Listen'}</button>
+              <button type="button" data-toggle-dl="${esc(b.id)}" class="px-4 py-2.5 rounded-full text-xs border border-[var(--border)] bg-[var(--card)]">${isDl ? '✓ Downloaded' : 'Download'}</button>
+              <button type="button" data-toggle-done="${esc(b.id)}" class="px-4 py-2.5 rounded-full text-xs border border-[var(--border)] bg-[var(--card)]">${isDone ? 'Mark Unfinished' : 'Mark Finished'}</button>
+            </div>
+          </div>
+        </div>
+        <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">${esc(b.description)}</p>
+        ${seriesBooks.length > 1 ? `<section><h3 class="text-base font-semibold mb-3">More in ${esc(b.series.name)}</h3><div class="grid grid-cols-2 sm:grid-cols-4 gap-4">${seriesBooks.map(renderBookCard).join('')}</div></section>` : ''}
+        <section><h3 class="text-base font-semibold mb-3">Chapters (${b.chapters.length})</h3>
+          <div class="divide-y divide-[var(--border)] rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+            ${b.chapters.map((c, i) => `<button type="button" data-play-chapter="${esc(b.id)}:${i}" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[var(--background)]/60"><span class="text-sm truncate">${esc(c.title)}</span><span class="text-xs text-[var(--muted-foreground)] tabular-nums">${fmtTime(c.duration)}</span></button>`).join('')}
+          </div>
+        </section>
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-3">
+          <h3 class="text-base font-semibold">Rating &amp; Notes</h3>
+          <div>${[1, 2, 3, 4, 5].map((s) => `<button type="button" data-rate-book="${esc(b.id)}:${s}" class="text-xl px-1 ${note.rating >= s ? 'text-amber-400' : 'text-[var(--muted-foreground)]'}">★</button>`).join('')}</div>
+          <textarea id="bookNoteInput" data-note-book="${esc(b.id)}" rows="3" placeholder="Save personal notes…" class="w-full rounded-xl p-3 text-sm bg-[var(--background)] border border-[var(--border)]">${esc(note.text)}</textarea>
+          <button type="button" id="saveNoteBtn" class="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Save Note</button>
+        </section>
+      </div>`;
+    }
+
+    function renderRecommended() {
+      const books = allBooks().filter((b) => !state.progress[b.id]?.finished);
+      return `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${books.map((b) => `<div data-book-card="${esc(b.id)}" class="flex items-center gap-4 p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)]"><button type="button" data-open-book="${esc(b.id)}" class="w-20 h-20 rounded-xl overflow-hidden shrink-0">${coverHtml(b, 'w-full h-full')}</button><div class="min-w-0 flex-1"><div class="text-xs text-[var(--primary)] font-medium">Based on your listening</div><button type="button" data-open-book="${esc(b.id)}" class="block text-sm font-semibold truncate hover:underline text-left">${esc(b.title)}</button><div class="text-xs text-[var(--muted-foreground)] truncate">${esc(b.author)}</div></div><button type="button" data-play-book="${esc(b.id)}" class="px-3 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium">Play</button></div>`).join('')}</div>`;
+    }
+
+    function renderTrending() {
+      return `<div class="space-y-6">
+        <div class="flex items-center justify-between"><p class="text-sm text-[var(--muted-foreground)]">Curated popular lists.</p><div class="flex gap-1 p-1 rounded-xl bg-[var(--card)] border border-[var(--border)]"><button type="button" data-trend-view="grid" class="px-3 py-1 rounded-lg text-xs font-medium ${trendingView === 'grid' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">Grid</button><button type="button" data-trend-view="list" class="px-3 py-1 rounded-lg text-xs font-medium ${trendingView === 'list' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">List</button></div></div>
+        ${TRENDING_LISTS.map((l) => {
+          const items = l.items.map(getBook).filter(Boolean);
+          return `<section class="space-y-3"><h2 class="text-lg font-bold">${esc(l.title)}</h2>${trendingView === 'grid' ? `<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-4">${items.map(renderBookCard).join('')}</div>` : `<div class="divide-y divide-[var(--border)] rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">${items.map((b, i) => `<div class="flex items-center gap-3 p-3"><span class="w-6 text-center text-sm font-bold text-[var(--muted-foreground)] tabular-nums">${i + 1}</span><button type="button" data-open-book="${esc(b.id)}" class="w-12 h-12 rounded-lg overflow-hidden shrink-0">${coverHtml(b, 'w-full h-full')}</button><div class="min-w-0 flex-1"><div class="text-sm font-semibold truncate">${esc(b.title)}</div><div class="text-xs text-[var(--muted-foreground)] truncate">${esc(b.author)}</div></div><button type="button" data-play-book="${esc(b.id)}" class="w-9 h-9 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">${ICONS.play}</button></div>`).join('')}</div>`}</section>`;
+        }).join('')}
+      </div>`;
+    }
+
+    function renderDownloads() {
+      const dl = allBooks().filter((b) => state.downloaded.includes(b.id) || b.audioUrl);
+      const mb = dl.reduce((s, b) => s + (b.sizeMB || 0), 0);
+      return `<div class="space-y-5 max-w-4xl">
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 flex items-center justify-between"><div><div class="text-xs uppercase text-[var(--muted-foreground)]">Offline Storage</div><div class="text-2xl font-bold tabular-nums">${mb} MB</div></div><button type="button" id="clearDemoDlBtn" class="px-3.5 py-2 rounded-xl text-xs border border-[var(--border)]">Clear Demo Cache</button></div>
+        <div class="divide-y divide-[var(--border)] rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">${dl.map((b) => `<div class="flex items-center gap-3 p-3.5"><button type="button" data-open-book="${esc(b.id)}" class="w-12 h-12 rounded-lg overflow-hidden shrink-0">${coverHtml(b, 'w-full h-full')}</button><div class="min-w-0 flex-1"><div class="text-sm font-semibold truncate">${esc(b.title)}</div><div class="text-xs text-[var(--muted-foreground)]">${b.sizeMB || 0} MB ${b.audioUrl ? '· IndexedDB Local File' : '· Offline ready'}</div></div><button type="button" data-play-book="${esc(b.id)}" class="w-9 h-9 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">${ICONS.play}</button>${b.audioUrl ? `<button type="button" data-del-local="${esc(b.id)}" class="px-2.5 py-1 rounded-lg text-xs border border-[var(--border)] text-[var(--error)]">Delete</button>` : ''}</div>`).join('')}</div>
+      </div>`;
+    }
+
+    function renderNav() {
+      document.getElementById('desktopNav').innerHTML = NAV_ITEMS.map((i) => `<button type="button" data-nav="${i.id}" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium ${!currentDetail && currentTab === i.id ? 'bg-[var(--primary)]/15 text-[var(--primary)]' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]'}">${ICONS[i.id]}<span class="sidebar-text truncate">${i.label}</span></button>`).join('');
+      document.getElementById('sidebarCollections').innerHTML = DEMO_COLLECTIONS.map((c) => `<button type="button" data-open-col="${c.id}" class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] text-left truncate"><span>📚</span><span class="truncate">${esc(c.name)}</span></button>`).join('');
+      document.getElementById('mobileNav').innerHTML = ['home', 'library', 'recommended', 'downloads', 'profile'].map((id) => `<button type="button" data-nav="${id}" class="flex flex-col items-center gap-0.5 px-2 py-1 text-xs ${currentTab === id ? 'text-[var(--primary)] font-semibold' : 'text-[var(--muted-foreground)]'}">${ICONS[id]}<span>${id === 'recommended' ? 'Discover' : id[0].toUpperCase() + id.slice(1)}</span></button>`).join('');
+      document.querySelectorAll('.sidebar-text').forEach((el) => el.classList.toggle('hidden', sidebarCollapsed));
+      document.getElementById('sidebar').classList.toggle('w-60', !sidebarCollapsed);
+      document.getElementById('sidebar').classList.toggle('w-[68px]', sidebarCollapsed);
+      document.getElementById('miniPlayer').classList.toggle('sm:left-60', !sidebarCollapsed);
+      document.getElementById('miniPlayer').classList.toggle('sm:left-[68px]', sidebarCollapsed);
+    }
+
+    function renderMain() {
+      const main = document.getElementById('mainContent'), title = document.getElementById('pageTitle');
+      document.getElementById('backNavBtn').classList.toggle('hidden', !currentDetail);
+      if (currentDetail?.type === 'book') { title.textContent = getBook(currentDetail.id)?.title || 'Book'; main.innerHTML = renderBookDetail(currentDetail.id); }
+      else if (currentDetail?.type === 'author') { title.textContent = currentDetail.name; main.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">${allBooks().filter((b) => b.author === currentDetail.name).map(renderBookCard).join('')}</div>`; }
+      else if (currentDetail?.type === 'collection') {
+        const col = DEMO_COLLECTIONS.find((c) => c.id === currentDetail.id);
+        title.textContent = col?.name || 'Collection';
+        main.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">${(col?.ids || []).map(getBook).filter(Boolean).map(renderBookCard).join('')}</div>`;
+      } else {
+        title.textContent = NAV_ITEMS.find((i) => i.id === currentTab)?.label || 'Audiobooks';
+        if (currentTab === 'home') main.innerHTML = renderHome();
+        else if (currentTab === 'library') main.innerHTML = renderLibrary();
+        else if (currentTab === 'recommended') main.innerHTML = renderRecommended();
+        else if (currentTab === 'trending') main.innerHTML = renderTrending();
+        else if (currentTab === 'downloads') main.innerHTML = renderDownloads();
+        else if (currentTab === 'profile') main.innerHTML = renderProfile();
+        else if (currentTab === 'settings') main.innerHTML = renderSettings();
+      }
+      document.getElementById('homeImportBtn')?.addEventListener('click', () => document.getElementById('audioFileInput').click());
+      document.getElementById('libSearchInput')?.addEventListener('input', (e) => { libState.query = e.target.value; const p = e.target.selectionStart; renderMain(); const n = document.getElementById('libSearchInput'); if (n) { n.focus(); n.setSelectionRange(p, p); } });
+      document.getElementById('libSortSelect')?.addEventListener('change', (e) => { libState.sort = e.target.value; renderMain(); });
+      document.getElementById('libViewToggle')?.addEventListener('click', () => { libState.view = libState.view === 'grid' ? 'list' : 'grid'; renderMain(); });
+      document.getElementById('saveNoteBtn')?.addEventListener('click', () => { const ta = document.getElementById('bookNoteInput'); state.notes[ta.dataset.noteBook] = { ...(state.notes[ta.dataset.noteBook] || {}), text: ta.value }; saveState(); showToast('Note saved'); });
+      document.getElementById('clearDemoDlBtn')?.addEventListener('click', () => { state.downloaded = []; saveState(); renderMain(); showToast('Cleared demo cache'); });
+      document.getElementById('setSmartRewind')?.addEventListener('change', (e) => { state.settings.smartRewind = e.target.checked; saveState(); });
+      document.getElementById('setVoiceBoost')?.addEventListener('change', (e) => { state.settings.voiceBoost = e.target.checked; saveState(); applyVoiceBoost(); });
+      document.getElementById('setSpeech')?.addEventListener('change', (e) => { state.settings.speechEnabled = e.target.checked; if (!e.target.checked) stopSpeech(); saveState(); });
+      document.getElementById('setAutoDel')?.addEventListener('change', (e) => { state.settings.autoDeleteCompleted = e.target.checked; saveState(); });
+      document.getElementById('saveGoalsBtn')?.addEventListener('click', () => {
+        state.goals = { dailyMin: Math.max(5, Number(document.getElementById('goalDaily').value) || 30), yearlyBooks: Math.max(1, Number(document.getElementById('goalYearly').value) || 12) };
+        saveState(); showToast('Goals saved');
+      });
+      document.getElementById('exportBackupBtn')?.addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify({ v: 2, notes: state.notes, bookmarks: state.bookmarks, planned: state.planned, goals: state.goals }, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'audiobooks-backup.json'; a.click();
+        showToast('Backup JSON downloaded');
+      });
+      document.getElementById('importBackupBtn')?.addEventListener('click', () => document.getElementById('backupImportInput').click());
+    }
+
+    function render() { renderNav(); renderMain(); updatePlayerUI(); }
+
+    // ---------- Event Listeners ----------
+    document.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.nav) navigate(btn.dataset.nav);
+      else if (btn.dataset.openBook) navigate(currentTab, { type: 'book', id: btn.dataset.openBook });
+      else if (btn.dataset.openAuthor) navigate(currentTab, { type: 'author', name: btn.dataset.openAuthor });
+      else if (btn.dataset.openCol) navigate(currentTab, { type: 'collection', id: btn.dataset.openCol });
+      else if (btn.dataset.playBook) togglePlayBook(btn.dataset.playBook);
+      else if (btn.dataset.playChapter) { const [id, i] = btn.dataset.playChapter.split(':'); loadBook(id, Number(i), 0, true); openFullPlayer(); }
+      else if (btn.dataset.jumpChapter !== undefined) jumpChapter(Number(btn.dataset.jumpChapter));
+      else if (btn.dataset.jumpBm) { const [ci, off] = btn.dataset.jumpBm.split(':').map(Number); player.chapterIndex = ci; seekChapterOffset(off); }
+      else if (btn.dataset.delBm) { state.bookmarks[player.bookId] = (state.bookmarks[player.bookId] || []).filter((x) => x.id !== btn.dataset.delBm); saveState(); updatePlayerUI(); }
+      else if (btn.dataset.delLocal) { await idbDelete(btn.dataset.delLocal); customBooks = customBooks.filter((b) => b.id !== btn.dataset.delLocal); render(); showToast('Deleted local file'); }
+      else if (btn.dataset.togglePlanned) { const id = btn.dataset.togglePlanned; state.planned = state.planned.includes(id) ? state.planned.filter((x) => x !== id) : [...state.planned, id]; saveState(); renderMain(); }
+      else if (btn.dataset.planMove) { const [i, d] = btn.dataset.planMove.split(':').map(Number), t = i + d; if (t >= 0 && t < state.planned.length) { [state.planned[i], state.planned[t]] = [state.planned[t], state.planned[i]]; saveState(); renderMain(); } }
+      else if (btn.dataset.toggleDl) { const id = btn.dataset.toggleDl; state.downloaded = state.downloaded.includes(id) ? state.downloaded.filter((x) => x !== id) : [...state.downloaded, id]; saveState(); renderMain(); }
+      else if (btn.dataset.toggleDone) markFinished(btn.dataset.toggleDone, !state.progress[btn.dataset.toggleDone]?.finished);
+      else if (btn.dataset.rateBook) { const [id, r] = btn.dataset.rateBook.split(':'); state.notes[id] = { ...(state.notes[id] || {}), rating: Number(r) }; saveState(); renderMain(); }
+      else if (btn.dataset.libFilter) { libState.filter = btn.dataset.libFilter; renderMain(); }
+      else if (btn.dataset.libGenre) { libState.genre = btn.dataset.libGenre; renderMain(); }
+      else if (btn.dataset.trendView) { trendingView = btn.dataset.trendView; renderMain(); }
+      else if (btn.dataset.ctx) {
+        const [act, id] = btn.dataset.ctx.split(':');
+        ctxMenu.classList.add('hidden');
+        if (act === 'play') togglePlayBook(id);
+        else if (act === 'open') navigate(currentTab, { type: 'book', id });
+        else if (act === 'plan') { state.planned = state.planned.includes(id) ? state.planned.filter((x) => x !== id) : [...state.planned, id]; saveState(); render(); }
+        else if (act === 'dl') { state.downloaded = state.downloaded.includes(id) ? state.downloaded.filter((x) => x !== id) : [...state.downloaded, id]; saveState(); render(); }
+        else if (act === 'done') markFinished(id, !state.progress[id]?.finished);
+      }
+    });
+
+    // Global buttons
+    const overlay = document.getElementById('nowPlayingOverlay');
+    const openFullPlayer = () => { overlay.classList.remove('hidden-sheet'); overlay.setAttribute('aria-hidden', 'false'); document.getElementById('npScrollArea').scrollTop = 0; updatePlayerUI(); };
+    const closeFullPlayer = () => { overlay.classList.add('hidden-sheet'); overlay.setAttribute('aria-hidden', 'true'); };
+    document.getElementById('toggleSidebarBtn').addEventListener('click', () => { sidebarCollapsed = !sidebarCollapsed; renderNav(); });
+    document.getElementById('backNavBtn').addEventListener('click', goBack);
+    document.getElementById('importAudioSideBtn').addEventListener('click', () => document.getElementById('audioFileInput').click());
+    document.getElementById('importAudioTopBtn').addEventListener('click', () => document.getElementById('audioFileInput').click());
+    document.getElementById('audioFileInput').addEventListener('change', (e) => { const f = Array.from(e.target.files || []); if (f.length) importAudioFiles(f); e.target.value = ''; });
+    document.getElementById('backupImportInput').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const j = JSON.parse(await f.text());
+        if (j.notes) state.notes = { ...state.notes, ...j.notes };
+        if (j.bookmarks) state.bookmarks = { ...state.bookmarks, ...j.bookmarks };
+        if (Array.isArray(j.planned)) state.planned = j.planned;
+        if (j.goals) state.goals = j.goals;
+        saveState(); render(); showToast('Backup restored');
+      } catch (_) { showToast('Invalid backup JSON'); }
+      e.target.value = '';
+    });
+
+    // Full-window drag & drop import
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.getElementById('dropOverlay').classList.remove('hidden'); });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.getElementById('dropOverlay').classList.add('hidden'); });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault(); dragDepth = 0; document.getElementById('dropOverlay').classList.add('hidden');
+      const files = Array.from(e.dataTransfer?.files || []).filter((f) => /\.(mp3|m4b|m4a|flac|ogg|opus|wav)$/i.test(f.name) || f.type.startsWith('audio/'));
+      if (files.length) importAudioFiles(files);
+    });
+
+    document.getElementById('openConnectSideBtn').addEventListener('click', () => document.getElementById('connectDialog').showModal());
+    document.getElementById('openConnectTopBtn').addEventListener('click', () => document.getElementById('connectDialog').showModal());
+    document.getElementById('openFullPlayerBtn').addEventListener('click', openFullPlayer);
+    document.getElementById('closeFullPlayerBtn').addEventListener('click', closeFullPlayer);
+    document.getElementById('jumpChaptersBtn').addEventListener('click', () => document.getElementById('npChaptersSection').scrollIntoView({ behavior: 'smooth' }));
+    document.getElementById('nextSeriesPlayBtn').addEventListener('click', () => {
+      document.getElementById('nextSeriesBanner').classList.add('hidden');
+      if (player.pendingNextBookId) loadBook(player.pendingNextBookId, 0, 0, true);
+    });
+    document.getElementById('nextSeriesCloseBtn').addEventListener('click', () => document.getElementById('nextSeriesBanner').classList.add('hidden'));
+
+    document.getElementById('miniPlayBtn').addEventListener('click', () => (player.playing ? pause() : play()));
+    document.getElementById('miniBackBtn').addEventListener('click', () => skip(-15));
+    document.getElementById('miniFwdBtn').addEventListener('click', () => skip(30));
+    document.getElementById('npPlayBtn').addEventListener('click', () => (player.playing ? pause() : play()));
+    document.getElementById('npBack15Btn').addEventListener('click', () => skip(-15));
+    document.getElementById('npFwd30Btn').addEventListener('click', () => skip(30));
+    document.getElementById('npPrevChapBtn').addEventListener('click', () => jumpChapter(player.chapterIndex - 1));
+    document.getElementById('npNextChapBtn').addEventListener('click', () => jumpChapter(player.chapterIndex + 1));
+    document.getElementById('npVoiceBoostBtn').addEventListener('click', () => { state.settings.voiceBoost = !state.settings.voiceBoost; saveState(); applyVoiceBoost(); showToast(`Voice Boost ${state.settings.voiceBoost ? 'enabled' : 'disabled'}`); });
+
+    const scrubber = document.getElementById('npScrubber');
+    scrubber.addEventListener('input', (e) => { syncSlider(scrubber); seekChapterOffset(Number(e.target.value)); });
+
+    document.getElementById('npBookmarkBtn').addEventListener('click', () => {
+      const b = getBook(player.bookId);
+      if (!b) return;
+      (state.bookmarks[b.id] = state.bookmarks[b.id] || []).unshift({ id: 'bm-' + Date.now(), chapterIndex: player.chapterIndex, offset: Math.round(player.offset), note: `Saved at ${fmtTime(player.offset)}`, createdAt: Date.now() });
+      saveState(); updatePlayerUI(); showToast('Bookmark pinned on scrubber');
+    });
+
+    // Speed Dialog
+    const speedDialog = document.getElementById('speedDialog'), speedRange = document.getElementById('speedRange'), speedReadout = document.getElementById('speedDialogReadout');
+    document.getElementById('speedPresets').innerHTML = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0].map((s) => `<button type="button" data-speed-preset="${s}" class="py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] tabular-nums">${s}×</button>`).join('');
+    document.getElementById('npSpeedBtn').addEventListener('click', () => {
+      speedRange.value = player.speed; syncSlider(speedRange); speedReadout.textContent = `${player.speed.toFixed(2)}×`;
+      document.getElementById('resetBookSpeedBtn').classList.toggle('hidden', state.bookSpeeds[player.bookId] === undefined);
+      speedDialog.showModal();
+    });
+    speedRange.addEventListener('input', (e) => { syncSlider(speedRange); speedReadout.textContent = `${Number(e.target.value).toFixed(2)}×`; setSpeed(Number(e.target.value)); document.getElementById('resetBookSpeedBtn').classList.remove('hidden'); });
+    document.getElementById('speedPresets').addEventListener('click', (e) => { const b = e.target.closest('button[data-speed-preset]'); if (!b) return; const v = Number(b.dataset.speedPreset); speedRange.value = v; syncSlider(speedRange); speedReadout.textContent = `${v.toFixed(2)}×`; setSpeed(v); document.getElementById('resetBookSpeedBtn').classList.remove('hidden'); });
+    document.getElementById('resetBookSpeedBtn').addEventListener('click', () => { resetBookSpeed(); speedRange.value = player.speed; syncSlider(speedRange); speedReadout.textContent = `${player.speed.toFixed(2)}×`; document.getElementById('resetBookSpeedBtn').classList.add('hidden'); });
+
+    // Sleep Dialog with +15m extend
+    const sleepDialog = document.getElementById('sleepDialog');
+    document.getElementById('sleepOptions').innerHTML = [
+      ['Off', 'off'], ['5 minutes', 5], ['15 minutes', 15], ['30 minutes', 30], ['45 minutes', 45], ['1 hour', 60], ['End of current chapter', 'chapter']
+    ].map(([l, v]) => `<button type="button" data-sleep-opt="${v}" class="w-full text-left px-3.5 py-2 rounded-xl text-sm hover:bg-[var(--background)]">${l}</button>`).join('');
+    document.getElementById('npSleepBtn').addEventListener('click', () => sleepDialog.showModal());
+    document.getElementById('sleepOptions').addEventListener('click', (e) => { const b = e.target.closest('button[data-sleep-opt]'); if (!b) return; const r = b.dataset.sleepOpt; setSleepTimer(r === 'off' ? null : r === 'chapter' ? 'chapter' : Number(r)); sleepDialog.close(); });
+    document.getElementById('extendSleepBtn').addEventListener('click', () => { extendSleepTimer(15); sleepDialog.close(); });
+
+    // ABS Connect
+    document.getElementById('absConnectForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const status = document.getElementById('absStatusMsg');
+      const base = document.getElementById('absUrl').value.trim().replace(/\/+$/, '');
+      const username = document.getElementById('absUser').value.trim();
+      const password = document.getElementById('absPass').value;
+      let token = document.getElementById('absToken').value.trim();
+      status.className = 'text-xs rounded-lg px-3 py-2 border border-[var(--border)] bg-[var(--background)]'; status.textContent = 'Connecting…'; status.classList.remove('hidden');
+      try {
+        if (!token) {
+          const lr = await fetch(`${base}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+          if (!lr.ok) throw new Error(`Login failed (${lr.status})`);
+          token = (await lr.json()).user?.token || '';
+        }
+        const libs = await (await fetch(`${base}/api/libraries`, { headers: { Authorization: `Bearer ${token}` } })).json();
+        const libId = libs.libraries?.[0]?.id;
+        if (!libId) throw new Error('No libraries found');
+        const items = await (await fetch(`${base}/api/libraries/${libId}/items?limit=40`, { headers: { Authorization: `Bearer ${token}` } })).json();
+        absBooks = (items.results || []).map((item) => {
+          const md = item.media?.metadata || {};
+          return {
+            id: 'abs-' + item.id, title: md.title || 'Untitled', author: md.authorName || 'Unknown', narrator: md.narratorName || 'Unknown',
+            genre: md.genres?.[0] || 'Audiobook', year: Number(md.publishedYear) || '',
+            series: md.series?.[0] ? { name: md.series[0].name, num: md.series[0].sequence || '1' } : null,
+            coverUrl: `${base}/api/items/${item.id}/cover?token=${encodeURIComponent(token)}`,
+            audioUrl: `${base}/api/items/${item.id}/file/0?token=${encodeURIComponent(token)}`,
+            colors: ['#006C84', '#143C46'], ambient: ['#0d3642', '#071a20'], sizeMB: Math.round((item.size || 0) / 1048576),
+            addedDaysAgo: 0, description: md.description || '',
+            chapters: item.media?.chapters?.length ? item.media.chapters.map((c) => ({ title: c.title, duration: Math.max(1, c.end - c.start), excerpt: '' })) : [{ title: md.title || 'Full Book', duration: item.media?.duration || 3600, excerpt: '' }]
+          };
+        });
+        state.abs = { url: base, username, connected: true };
+        saveState();
+        document.getElementById('absDisconnectBtn').classList.remove('hidden');
+        document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+        document.getElementById('connTopText').textContent = 'ABS Connected';
+        document.getElementById('serverStatusLabel').textContent = 'ABS Connected';
+        status.textContent = `Connected! Loaded ${absBooks.length} items.`;
+        render();
+      } catch (err) {
+        status.textContent = `${err.message}. Check CORS or use the Flutter app.`;
+      }
+    });
+    document.getElementById('absDisconnectBtn').addEventListener('click', () => {
+      absBooks = []; state.abs = { url: '', username: '', connected: false }; saveState();
+      document.getElementById('connDot').className = 'w-2 h-2 rounded-full bg-[var(--muted-foreground)]';
+      document.getElementById('connTopText').textContent = 'Demo Mode';
+      document.getElementById('serverStatusLabel').textContent = 'Connect Server';
+      render();
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.code === 'Space') { e.preventDefault(); player.playing ? pause() : play(); }
+      else if (e.code === 'ArrowLeft') { e.preventDefault(); skip(-15); }
+      else if (e.code === 'ArrowRight') { e.preventDefault(); skip(30); }
+      else if (e.code === 'Escape') { closeFullPlayer(); ctxMenu.classList.add('hidden'); }
+    });
+
+    // Swipe down to close Now Playing
+    let touchY = null;
+    document.getElementById('npDragHandle').addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+    document.getElementById('npDragHandle').addEventListener('touchend', (e) => { if (touchY !== null && e.changedTouches[0].clientY - touchY > 70) closeFullPlayer(); touchY = null; });
+
+    // Roving tabindex fallback for toolbars
+    if (!('focusGroup' in HTMLElement.prototype)) {
+      document.querySelectorAll('[role="toolbar"]').forEach((bar) => {
+        const items = Array.from(bar.querySelectorAll('button'));
+        items.forEach((b, i) => (b.tabIndex = i ? -1 : 0));
+        bar.addEventListener('focusin', ({ target }) => { if (items.includes(target)) items.forEach((b) => (b.tabIndex = b === target ? 0 : -1)); });
+        bar.addEventListener('keydown', (e) => {
+          const i = items.indexOf(document.activeElement);
+          if (i < 0) return;
+          if (e.key === 'ArrowRight') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        });
+      });
+    }
+
+    render();
+    restoreImportedFiles();
+  </script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -83,6 +84,8 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ]),
         const _Group('App update', [UpdateSection()]),
+        _Group('Playback', [_PlaybackPrefs(session)]),
+        _Group('Goals & Notes Backup', [_GoalsAndBackup(session)]),
         _Group('Account', [
           Align(
             alignment: Alignment.centerLeft,
@@ -204,5 +207,200 @@ class _Line extends StatelessWidget {
         Expanded(child: Text(value, style: context.type.callout)),
       ],
     ),
+  );
+}
+
+class _PlaybackPrefs extends StatelessWidget {
+  const _PlaybackPrefs(this.session);
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = session.player;
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) => Column(
+        children: [
+          _toggle(
+            context,
+            'Smart rewind on resume',
+            'Rewinds 5–30 seconds after pausing for 2+ minutes.',
+            player.smartRewind,
+            (on) => unawaited(player.setSmartRewind(on)),
+          ),
+          _toggle(
+            context,
+            'Voice boost & loudness leveling',
+            'Evens out quiet and loud narration.',
+            player.voiceBoost,
+            (on) => unawaited(player.setVoiceBoost(on)),
+          ),
+          _toggle(
+            context,
+            'Skip silence',
+            'Trims long pauses between sentences.',
+            player.skipSilence,
+            (on) => unawaited(player.setSkipSilence(on)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _toggle(
+    BuildContext context,
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.s2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: context.type.callout),
+                Text(
+                  subtitle,
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    ),
+  );
+}
+
+class _GoalsAndBackup extends StatefulWidget {
+  const _GoalsAndBackup(this.session);
+  final Session session;
+
+  @override
+  State<_GoalsAndBackup> createState() => _GoalsAndBackupState();
+}
+
+class _GoalsAndBackupState extends State<_GoalsAndBackup> {
+  final _daily = TextEditingController();
+  final _yearly = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final store = widget.session.progress.store;
+    final d = await store.setting(Session.dailyGoalMinutesKey) ?? '30';
+    final y = await store.setting(Session.yearlyGoalBooksKey) ?? '12';
+    if (!mounted) return;
+    _daily.text = d;
+    _yearly.text = y;
+  }
+
+  @override
+  void dispose() {
+    _daily.dispose();
+    _yearly.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveGoals() async {
+    final store = widget.session.progress.store;
+    final daily = (int.tryParse(_daily.text.trim()) ?? 30).clamp(5, 480);
+    final yearly = (int.tryParse(_yearly.text.trim()) ?? 12).clamp(1, 500);
+    await store.saveSetting(Session.dailyGoalMinutesKey, '$daily');
+    await store.saveSetting(Session.yearlyGoalBooksKey, '$yearly');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Goals saved ($daily min/day · $yearly books/yr)')),
+    );
+  }
+
+  Future<void> _exportNotes() async {
+    final json = await widget.session.notesSync.exportJson();
+    await Clipboard.setData(ClipboardData(text: json));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Ratings & notes JSON copied to clipboard')),
+    );
+  }
+
+  Future<void> _importNotes() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim() ?? '';
+    if (raw.isEmpty) return;
+    try {
+      final count = await widget.session.notesSync.importJson(raw);
+      unawaited(widget.session.notesSync.sync());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Imported $count rating/note entries')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Clipboard did not contain valid backup JSON')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _daily,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Daily goal (min)'),
+            ),
+          ),
+          const SizedBox(width: Space.s4),
+          Expanded(
+            child: TextField(
+              controller: _yearly,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Yearly goal (books)'),
+            ),
+          ),
+          const SizedBox(width: Space.s2),
+          TextButton(onPressed: _saveGoals, child: const Text('Save')),
+        ],
+      ),
+      const SizedBox(height: Space.s3),
+      Wrap(
+        spacing: Space.s2,
+        children: [
+          TextButton(
+            onPressed: _exportNotes,
+            child: const Text('Copy notes backup'),
+          ),
+          TextButton(
+            onPressed: _importNotes,
+            child: const Text('Restore from clipboard'),
+          ),
+          TextButton(
+            onPressed: () {
+              unawaited(widget.session.notesSync.sync());
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Syncing notes across devices…')),
+              );
+            },
+            child: const Text('Sync notes now'),
+          ),
+        ],
+      ),
+    ],
   );
 }

@@ -15,6 +15,7 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart' show OfflineLabel, openBook;
+import 'listening_goals.dart';
 import 'note_sheet.dart';
 import 'profile_header.dart';
 import 'profile_queries.dart';
@@ -168,6 +169,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
               ),
+            SliverPadding(
+              padding: side.copyWith(top: Space.s6),
+              sliver: SliverToBoxAdapter(
+                child: ListeningGoalsCard(completedCount: stats?.completed ?? 0),
+              ),
+            ),
             const SliverPadding(padding: EdgeInsets.only(bottom: Space.s8)),
           ],
         );

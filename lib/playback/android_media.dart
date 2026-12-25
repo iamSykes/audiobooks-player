@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:rxdart/rxdart.dart' show BehaviorSubject, ValueStream;
 
 import '../core/android.dart';
@@ -420,6 +421,19 @@ class AndroidMedia extends BaseAudioHandler {
         errorCode: problem == null ? null : 1,
         errorMessage: problem,
       ),
+    );
+    const widgetChannel = MethodChannel('audiobooks/widget');
+    unawaited(
+      widgetChannel
+          .invokeMethod<void>('update', {
+            'title': book.item.title,
+            'subtitle': chapter.title,
+            'playing': player.playing,
+            'progress': book.duration > 0
+                ? ((_position / book.duration) * 1000).round().clamp(0, 1000)
+                : 0,
+          })
+          .catchError((_) {}),
     );
     if (player.playing) {
       _idle?.cancel();

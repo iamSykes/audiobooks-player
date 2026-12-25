@@ -115,9 +115,10 @@ class ServerClock {
 /// Files of a book being streamed. The addresses work for anyone who has them,
 /// so they must never be logged.
 class StreamTrack {
-  const StreamTrack(this.uri, this.start, this.duration);
+  const StreamTrack(this.uri, this.start, this.duration, {this.hls = false});
   final Uri uri;
   final double start, duration;
+  final bool hls;
 }
 
 /// Talks to one server as one user, renewing the access token when it expires.
@@ -276,11 +277,13 @@ class AbsClient {
         )['results'],
       );
 
-  /// Opens a book for streaming.
+  /// Opens a book for streaming. When [allowTranscode] is true, asks the server
+  /// for an HLS transcoded stream if the client cannot direct-play the files.
   Future<List<StreamTrack>> stream(
     String itemId,
     Json deviceInfo, {
     required String player,
+    bool allowTranscode = false,
   }) async {
     final r = _map(
       await _send(
@@ -289,17 +292,47 @@ class AbsClient {
         data: {
           'deviceInfo': deviceInfo,
           'mediaPlayer': player,
-          'forceDirectPlay': true,
+          'forceDirectPlay': !allowTranscode,
+          if (allowTranscode) 'forceTranscode': true,
+          if (allowTranscode)
+            'supportedMimeTypes': const [
+              'audio/flac',
+              'audio/mpeg',
+              'audio/mp4',
+              'audio/aac',
+              'audio/ogg',
+              'audio/webm',
+            ],
         },
       ),
     );
     final session = Uri.encodeComponent('${r['id']}');
-    return [
-      for (final t in _list(r['audioTracks']))
+    final tracks = _list(r['audioTracks']);
+    if (tracks.isEmpty && allowTranscode && r['playMethod'] == 1) {
+      final duration = (r['duration'] as num?)?.toDouble() ?? 0;
+      return [
         StreamTrack(
-          resolve(baseUrl, '/public/session/$session/track/${t['index']}'),
+          resolve(baseUrl, '/public/session/$session/playlist.m3u8'),
+          0,
+          duration,
+          hls: true,
+        ),
+      ];
+    }
+    return [
+      for (final t in tracks)
+        StreamTrack(
+          resolve(
+            baseUrl,
+            t['contentUrl'] is String && (t['contentUrl'] as String).isNotEmpty
+                ? t['contentUrl'] as String
+                : '/public/session/$session/track/${t['index']}',
+          ),
           (t['startOffset'] as num).toDouble(),
           (t['duration'] as num).toDouble(),
+          hls:
+              '${t['mimeType'] ?? ''}'.contains('mpegurl') ||
+              '${t['contentUrl'] ?? ''}'.contains('.m3u8'),
         ),
     ];
   }

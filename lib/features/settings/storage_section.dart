@@ -18,6 +18,24 @@ final _deleteFinishedProvider = StreamProvider.autoDispose<bool>(
       const Stream.empty(),
 );
 
+final _autoDownloadProvider = StreamProvider.autoDispose<bool>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(Session.autoDownloadNextKey)
+          .map((v) => v == '1') ??
+      const Stream.empty(),
+);
+
+final _wifiOnlyProvider = StreamProvider.autoDispose<bool>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(Session.wifiOnlyDownloadsKey)
+          .map((v) => v == '1') ??
+      const Stream.empty(),
+);
+
 /// Space used by downloads and covers, and what to do about it.
 class StorageSection extends ConsumerStatefulWidget {
   const StorageSection(this.session, {super.key});
@@ -75,40 +93,74 @@ class _StorageSectionState extends ConsumerState<StorageSection> {
               : () => _clear({for (final d in all) d.row.itemId}),
           child: const Text('Clear covers'),
         ),
-        MergeSemantics(
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Delete finished downloads',
-                      style: context.type.callout,
-                    ),
-                    Text(
-                      'After the server knows you finished them. Books marked '
-                      '"Keep after finishing" stay.',
-                      style: context.type.caption.copyWith(
-                        color: context.colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: ref.watch(_deleteFinishedProvider).value ?? false,
-                onChanged: (on) => widget.session.progress.store.saveSetting(
-                  Session.deleteFinishedKey,
-                  on ? '1' : '0',
-                ),
-              ),
-            ],
+        _switchRow(
+          context,
+          title: 'Delete finished downloads',
+          subtitle:
+              'After the server knows you finished them. Books marked '
+              '"Keep after finishing" stay.',
+          value: ref.watch(_deleteFinishedProvider).value ?? false,
+          onChanged: (on) => widget.session.progress.store.saveSetting(
+            Session.deleteFinishedKey,
+            on ? '1' : '0',
+          ),
+        ),
+        const SizedBox(height: Space.s2),
+        _switchRow(
+          context,
+          title: 'Auto-download next planned book',
+          subtitle:
+              'Queues the first undownloaded title on your Planned to Listen '
+              'shelf whenever progress syncs.',
+          value: ref.watch(_autoDownloadProvider).value ?? false,
+          onChanged: (on) => widget.session.progress.store.saveSetting(
+            Session.autoDownloadNextKey,
+            on ? '1' : '0',
+          ),
+        ),
+        const SizedBox(height: Space.s2),
+        _switchRow(
+          context,
+          title: 'Wi-Fi only auto-downloads',
+          subtitle:
+              'Pauses automatic queueing when offline or on metered links.',
+          value: ref.watch(_wifiOnlyProvider).value ?? false,
+          onChanged: (on) => widget.session.progress.store.saveSetting(
+            Session.wifiOnlyDownloadsKey,
+            on ? '1' : '0',
           ),
         ),
       ],
     );
   }
+
+  Widget _switchRow(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) => MergeSemantics(
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: context.type.callout),
+              Text(
+                subtitle,
+                style: context.type.caption.copyWith(
+                  color: context.colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Switch(value: value, onChanged: onChanged),
+      ],
+    ),
+  );
 
   Widget _line(String label, String value, TextStyle quiet) => Padding(
     padding: const EdgeInsets.symmetric(vertical: Space.s2),

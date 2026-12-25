@@ -387,10 +387,131 @@ class LibraryQueries {
           ..orderBy([(c) => OrderingTerm(expression: c.chapterIndex)]))
         .watch(),
   );
+
+  /// First book on Planned to Listen that is not downloaded or queued yet.
+  Future<String?> firstPlannedNotDownloaded() async {
+    final rows = await db
+        .customSelect(
+          'SELECT p.item_id FROM planned p '
+          'LEFT JOIN download d ON d.item_id = p.item_id '
+          'WHERE d.item_id IS NULL '
+          'ORDER BY p.position ASC LIMIT 1',
+        )
+        .get();
+    return rows.isEmpty ? null : rows.first.read<String>('item_id');
+  }
+
+  /// Next book in the same series after [itemId], if present in the library.
+  Future<Book?> nextInSeries(String itemId) async {
+    final rows = await db
+        .customSelect(
+          'SELECT i.id, i.title, i.author_display, i.has_cover, i.updated_at, '
+          'i.duration_s, p.position_s, p.is_finished, d.status AS dl_status '
+          'FROM item_series cur '
+          'JOIN item_series nxt ON nxt.series_id = cur.series_id '
+          'JOIN item i ON i.id = nxt.item_id '
+          'LEFT JOIN progress p ON p.item_id = i.id '
+          'LEFT JOIN download d ON d.item_id = i.id '
+          'WHERE cur.item_id = ? AND i.id != ? AND i.removed_at IS NULL '
+          'AND nxt.sequence_sort > cur.sequence_sort '
+          'ORDER BY nxt.sequence_sort ASC LIMIT 1',
+          variables: [Variable(itemId), Variable(itemId)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    final dur = r.read<double>('duration_s');
+    final pos = r.readNullable<double>('position_s') ?? 0;
+    return Book(
+      id: r.read<String>('id'),
+      title: r.read<String>('title'),
+      author: r.readNullable<String>('author_display'),
+      hasCover: r.read<bool>('has_cover'),
+      version: r.read<int>('updated_at'),
+      progress: dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0,
+      finished: r.readNullable<bool>('is_finished') ?? false,
+      downloaded: r.readNullable<String>('dl_status') == 'complete',
+    );
+  }
+
+  /// Streams server collections and user playlists, hiding internal sync lists.
+  Stream<List<ShelfRow>> shelvesList() => _tracked(
+    (db.select(db.shelf)
+          ..where(
+            (s) =>
+                s.name.isNotIn(const [
+                  'Audiobooks Profile',
+                  'Audiobooks Notes',
+                ]),
+          )
+          ..orderBy([
+            (s) => OrderingTerm(expression: s.kind),
+            (s) => OrderingTerm(expression: s.name),
+          ]))
+        .watch(),
+  );
+
+  /// Streams the books inside a specific collection or playlist.
+  Stream<List<Book>> shelfBooks(String shelfId) => _tracked(
+    db
+        .customSelect(
+          'SELECT i.id, i.title, i.author_display, i.has_cover, i.updated_at, '
+          'i.duration_s, p.position_s, p.is_finished, d.status AS dl_status '
+          'FROM shelf_item si '
+          'JOIN item i ON i.id = si.item_id '
+          'LEFT JOIN progress p ON p.item_id = i.id '
+          'LEFT JOIN download d ON d.item_id = i.id '
+          'WHERE si.shelf_id = ? AND i.removed_at IS NULL '
+          'ORDER BY si.position ASC',
+          variables: [Variable(shelfId)],
+          readsFrom: {db.shelfItem, db.item, db.progress, db.download},
+        )
+        .watch()
+        .map(
+          (rows) => [
+            for (final r in rows)
+              Book(
+                id: r.read<String>('id'),
+                title: r.read<String>('title'),
+                author: r.readNullable<String>('author_display'),
+                hasCover: r.read<bool>('has_cover'),
+                version: r.read<int>('updated_at'),
+                progress: r.read<double>('duration_s') > 0
+                    ? ((r.readNullable<double>('position_s') ?? 0) /
+                              r.read<double>('duration_s'))
+                          .clamp(0.0, 1.0)
+                    : 0.0,
+                finished: r.readNullable<bool>('is_finished') ?? false,
+                downloaded: r.readNullable<String>('dl_status') == 'complete',
+              ),
+          ],
+        ),
+  );
+
+  /// Streams daily listening totals (YYYY-MM-DD -> seconds) for the heatmap.
+  Stream<Map<String, double>> listeningDaysMap() => _tracked(
+    db.select(db.listeningDay).watch().map(
+          (rows) => {for (final r in rows) r.day: r.seconds},
+        ),
+  );
 }
 
 final queriesProvider = Provider<LibraryQueries?>(
   (ref) => ref.watch(sessionProvider)?.queries,
+);
+
+final shelvesListProvider = StreamProvider<List<ShelfRow>>(
+  (ref) => ref.watch(queriesProvider)?.shelvesList() ?? const Stream.empty(),
+);
+
+final shelfBooksProvider = StreamProvider.autoDispose.family<List<Book>, String>(
+  (ref, shelfId) =>
+      ref.watch(queriesProvider)?.shelfBooks(shelfId) ?? const Stream.empty(),
+);
+
+final listeningDaysProvider = StreamProvider<Map<String, double>>(
+  (ref) =>
+      ref.watch(queriesProvider)?.listeningDaysMap() ?? const Stream.empty(),
 );
 
 final librariesProvider = StreamProvider<List<LibraryRow>>(

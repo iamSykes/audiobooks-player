@@ -237,6 +237,38 @@ class _SpeedDialog extends StatelessWidget {
                   ),
               ],
             ),
+            const SizedBox(height: Space.s4),
+            Wrap(
+              spacing: Space.s2,
+              runSpacing: Space.s2,
+              alignment: WrapAlignment.center,
+              children: [
+                IntrinsicWidth(
+                  child: AppChip(
+                    label: 'Voice boost',
+                    selected: player.voiceBoost,
+                    onPressed: () =>
+                        unawaited(player.setVoiceBoost(!player.voiceBoost)),
+                  ),
+                ),
+                IntrinsicWidth(
+                  child: AppChip(
+                    label: 'Skip silence',
+                    selected: player.skipSilence,
+                    onPressed: () =>
+                        unawaited(player.setSkipSilence(!player.skipSilence)),
+                  ),
+                ),
+              ],
+            ),
+            if (player.hasCustomSpeed)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.s3),
+                child: TextButton(
+                  onPressed: () => unawaited(player.resetBookSpeed()),
+                  child: const Text('Use default speed for this book'),
+                ),
+              ),
           ],
         ),
       ),
@@ -271,19 +303,26 @@ class _SleepButtonState extends State<SleepButton> {
     return PopupMenuButton<Object>(
       tooltip: 'Sleep timer',
       color: context.colors.raised,
-      onSelected: (choice) => player.setSleep(switch (choice) {
-        final int minutes => SleepTimer.after(
-          DateTime.now().add(Duration(minutes: minutes)),
+      onSelected: (choice) => switch (choice) {
+        final int minutes => player.setSleep(
+          SleepTimer.after(DateTime.now().add(Duration(minutes: minutes))),
         ),
-        'chapter' => SleepTimer.chapter(player.chapter),
-        _ => null,
-      }),
+        'extend15' => player.extendSleep(const Duration(minutes: 15)),
+        'chapter' => player.setSleep(SleepTimer.chapter(player.chapter)),
+        _ => player.setSleep(null),
+      },
       itemBuilder: (_) => [
         for (final m in const [5, 15, 30, 45, 60])
           PopupMenuItem(value: m, child: Text('$m minutes')),
         const PopupMenuItem(value: 'chapter', child: Text('End of chapter')),
-        if (player.sleep != null)
+        if (player.sleep != null) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'extend15',
+            child: Text('Extend +15 minutes'),
+          ),
           const PopupMenuItem(value: 'off', child: Text('Turn off')),
+        ],
       ],
       child: Padding(
         padding: const EdgeInsets.all(Space.s2),
@@ -464,10 +503,43 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                             color: const Color(0x40FFFFFF),
                             borderRadius: BorderRadius.circular(Corner.pill),
                           ),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: at / length,
-                            child: const ColoredBox(color: Colors.white),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: at / length,
+                                child: const ColoredBox(color: Colors.white),
+                              ),
+                              StreamBuilder(
+                                stream: player.sync.store.watchBookmarks(
+                                  book.item.id,
+                                ),
+                                builder: (context, snapshot) {
+                                  final marks = snapshot.data ?? const [];
+                                  return Stack(
+                                    children: [
+                                      for (final bm in marks)
+                                        if (bm.timeS >= chapter.startS &&
+                                            bm.timeS <= chapter.endS)
+                                          Positioned(
+                                            left:
+                                                (((bm.timeS - chapter.startS) /
+                                                            length) *
+                                                        width)
+                                                    .clamp(0.0, width - 3),
+                                            top: 0,
+                                            bottom: 0,
+                                            child: Container(
+                                              width: 3,
+                                              color: const Color(0xFFFFD166),
+                                            ),
+                                          ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
                           ),
                         ),
                       ),

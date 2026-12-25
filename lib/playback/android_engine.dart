@@ -144,7 +144,23 @@ class ExoEngine implements AudioEngine {
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
 
   @override
-  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  Future<void> setVolume(double volume) =>
+      _player.setVolume((volume * (_voiceBoost ? 1.25 : 1.0)).clamp(0.0, 1.5));
+
+  bool _voiceBoost = false;
+  bool _skipSilence = false;
+
+  @override
+  Future<void> setVoiceBoost(bool enabled) async {
+    _voiceBoost = enabled;
+    await _player.setVolume(enabled ? 1.25 : 1.0);
+  }
+
+  @override
+  Future<void> setSkipSilence(bool enabled) async {
+    _skipSilence = enabled;
+    await _player.setSkipSilenceEnabled(_skipSilence);
+  }
 
   @override
   Future<void> dispose() async {

@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
 import '../../design/theme.dart';
 import 'profile_queries.dart';
 
@@ -40,16 +44,16 @@ Future<void> editNote(BuildContext context, NotesStore notes, ShelfBook book) =>
       builder: (_) => _NoteSheet(notes, book),
     );
 
-class _NoteSheet extends StatefulWidget {
+class _NoteSheet extends ConsumerStatefulWidget {
   const _NoteSheet(this.notes, this.book);
   final NotesStore notes;
   final ShelfBook book;
 
   @override
-  State<_NoteSheet> createState() => _NoteSheetState();
+  ConsumerState<_NoteSheet> createState() => _NoteSheetState();
 }
 
-class _NoteSheetState extends State<_NoteSheet> {
+class _NoteSheetState extends ConsumerState<_NoteSheet> {
   late final _note = TextEditingController(text: widget.book.note);
   late int? _rating = widget.book.rating;
 
@@ -61,7 +65,9 @@ class _NoteSheetState extends State<_NoteSheet> {
 
   Future<void> _save() async {
     final navigator = Navigator.of(context);
+    final session = ref.read(sessionProvider);
     await widget.notes.save(widget.book.id, rating: _rating, note: _note.text);
+    if (session != null) unawaited(session.notesSync.sync());
     navigator.pop();
   }
 

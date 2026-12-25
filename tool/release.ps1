@@ -52,8 +52,9 @@ try {
     & $flutter build windows @flags
     if ($LASTEXITCODE -ne 0) { throw 'The Windows build failed.' }
     $zip = Join-Path $dist "audiobooks-windows-$name+$build.zip"
-    & "$env:SystemRoot\System32\tar.exe" -a -cf $zip -C (Join-Path $root 'build\windows\x64\runner\Release') .
-    if ($LASTEXITCODE -ne 0) { throw 'The Windows build could not be packed.' }
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    Compress-Archive -Path (Join-Path $root 'build\windows\x64\runner\Release\*') -DestinationPath $zip -CompressionLevel Optimal
+    if (-not (Test-Path $zip)) { throw 'The Windows build could not be packed.' }
     $list['windows'] = Get-Entry $zip
 
     if ($Android) {

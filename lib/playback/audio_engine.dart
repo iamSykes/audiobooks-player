@@ -58,6 +58,13 @@ abstract interface class AudioEngine {
 
   /// 0 to 1.
   Future<void> setVolume(double volume);
+
+  /// Levels narration loudness and lifts voices.
+  Future<void> setVoiceBoost(bool enabled);
+
+  /// Shortens long pauses in speech.
+  Future<void> setSkipSilence(bool enabled);
+
   Future<void> dispose();
 }
 
@@ -301,8 +308,33 @@ class MpvEngine implements AudioEngine {
   @override
   Future<void> setSpeed(double speed) => _player.setRate(speed);
 
+  bool _voiceBoost = false;
+  bool _skipSilence = false;
+
+  Future<void> _applyFilters() async {
+    if (_disposed) return;
+    final chain = [
+      if (_voiceBoost) 'lavfi=[dynaudnorm=f=150:g=15:p=0.9]',
+      if (_skipSilence)
+        'lavfi=[silenceremove=stop_periods=-1:stop_duration=0.45:stop_threshold=-42dB]',
+    ].join(',');
+    await _mpv.setProperty('af', chain);
+  }
+
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume * 100);
+
+  @override
+  Future<void> setVoiceBoost(bool enabled) async {
+    _voiceBoost = enabled;
+    await _applyFilters();
+  }
+
+  @override
+  Future<void> setSkipSilence(bool enabled) async {
+    _skipSilence = enabled;
+    await _applyFilters();
+  }
 
   @override
   Future<void> dispose() async {

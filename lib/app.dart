@@ -11,7 +11,9 @@ import 'design/widgets.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/downloads/downloads_screen.dart';
 import 'features/home/home_screen.dart';
+import 'features/library/library_queries.dart';
 import 'features/library/library_screen.dart';
+import 'features/library/shelf_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player_keys.dart';
 import 'features/profile/profile_screen.dart';
@@ -263,7 +265,10 @@ class _ShellState extends ConsumerState<Shell> {
                   onPressed: () => setState(() => _collapsed = !collapsed),
                 ),
                 for (final (i, (icon, label)) in _places.indexed) ...[
-                  if (i == _settings) const Spacer(),
+                  if (i == _settings) ...[
+                    if (!collapsed) const Expanded(child: _SidebarShelves())
+                    else const Spacer(),
+                  ],
                   _SideItem(
                     icon: icon,
                     label: label,
@@ -391,4 +396,60 @@ class _UpdateFailedState extends State<_UpdateFailed> {
       Expanded(child: widget.child),
     ],
   );
+}
+
+class _SidebarShelves extends ConsumerWidget {
+  const _SidebarShelves();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final shelves = ref.watch(shelvesListProvider).value ?? const [];
+    if (shelves.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.s4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.s3,
+              0,
+              Space.s3,
+              Space.s2,
+            ),
+            child: Text(
+              'Shelves & Collections',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.type.caption.copyWith(
+                color: context.colors.textTertiary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: shelves.length,
+              itemBuilder: (context, i) {
+                final shelf = shelves[i];
+                return _SideItem(
+                  icon: shelf.kind == 'collection'
+                      ? Symbols.collections_bookmark_rounded
+                      : Symbols.queue_music_rounded,
+                  label: shelf.name,
+                  showLabel: true,
+                  selected: false,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ShelfScreen(shelf: shelf),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
