@@ -131,11 +131,6 @@ class NowPlayingScreen extends ConsumerWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Car Mode',
-              onPressed: () => unawaited(openCarMode(context)),
-              icon: const Icon(Symbols.directions_car_rounded),
-            ),
-            IconButton(
               tooltip: 'Chapters and bookmarks',
               onPressed: () => _showLists(context, player),
               icon: const Icon(Symbols.format_list_bulleted_rounded),
@@ -308,11 +303,6 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                         )
                       : _tabsAbove(player, book),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Car Mode',
-                onPressed: () => unawaited(openCarMode(context)),
-                icon: const Icon(Symbols.directions_car_rounded),
               ),
               IconButton(
                 tooltip: showDrawer

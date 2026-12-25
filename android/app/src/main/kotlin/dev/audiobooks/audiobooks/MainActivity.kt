@@ -194,8 +194,10 @@ class MainActivity : AudioServiceActivity() {
             }
             PackageInstaller.STATUS_SUCCESS -> finish(null)
             PackageInstaller.STATUS_FAILURE_ABORTED -> finish("The update was cancelled.")
-            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                finish("This update was not made for the copy on this phone.")
+            PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                finish("This update is signed differently than the installed copy. Uninstall the app once, then install the new release.")
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                finish("This update is not compatible with this device.")
             else -> finish("Android could not install the update.")
         }
     }
