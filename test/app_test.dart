@@ -275,7 +275,11 @@ void main() {
     await settle(tester);
 
     await tester.tap(find.bySemanticsLabel('Settings').first);
+    await settle(tester, until: find.text('Server & Sync'));
+    await tester.tap(find.text('Server & Sync'));
     await settle(tester, until: find.text('Connected'));
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
     await picture(tester, 'desktop-settings');
     await tester.scrollUntilVisible(
       find.text('Sign out'),
@@ -862,7 +866,11 @@ void main() {
     await tester.tap(find.text('Planned'));
     await settle(tester, until: find.text('Nothing planned yet.'));
     await tester.tap(find.byTooltip('Settings'));
+    await settle(tester, until: find.text('Server & Sync'));
+    await tester.tap(find.text('Server & Sync'));
     await settle(tester, until: find.text('Signed in as'));
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
     await tester.tap(find.text('Home').last);
     await settle(tester);
     await picture(tester, 'phone-home');
@@ -950,8 +958,12 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Settings').first);
     await settle(tester, until: find.text('Storage'));
+    await tester.tap(find.text('Storage'));
+    await settle(tester, until: find.text('Clear covers'));
     expect(find.text('0 KB'), findsNothing, reason: 'the covers seen so far');
     await picture(tester, 'desktop-settings-storage');
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
     await tester.tap(find.bySemanticsLabel('Downloads').first);
     await settle(tester);
     await tester.tap(find.byTooltip('Downloaded'));

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/session.dart';
@@ -12,6 +13,8 @@ import '../../playback/book_player.dart';
 import 'storage_section.dart';
 import 'update_section.dart';
 
+/// Calm, Apple-inspired Settings hub. Every detailed control lives inside its
+/// own focused sub-page so the main screen stays uncluttered.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -20,123 +23,150 @@ class SettingsScreen extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
     if (session == null) return const SizedBox.shrink();
     final theme = ref.watch(themeProvider);
+    final accent = ref.watch(accentProvider);
     final account = session.account;
-    return ListView(
-      padding: const EdgeInsets.all(Space.s5),
-      children: [
-        Text('Settings', style: context.type.display),
-        _Group('Server', [
-          _Line('Address', '${account.baseUrl}'),
-          _Line('Signed in as', account.username),
-          _Line('Server version', account.serverVersion),
-          ValueListenableBuilder(
-            valueListenable: session.live.connected,
-            builder: (_, on, _) =>
-                _Line('Live updates', on ? 'Connected' : 'Not connected'),
+    final player = session.player;
+    final themeLabel = switch (theme) {
+      'light' => 'Light',
+      'dark' => 'Dark',
+      _ => 'System',
+    };
+
+    void open(String title, Widget Function() body) {
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => _SettingsSubpage(title: title, child: body()),
           ),
-        ]),
-        _Group('Library', [
-          ValueListenableBuilder(
-            valueListenable: session.sync.status,
-            builder: (context, s, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _Line(
-                  'Sync',
-                  s.running
-                      ? s.message!
-                      : s.error ??
-                            (s.lastSuccess == null
-                                ? 'Not synced since opening'
-                                : 'Up to date'),
-                ),
-                TextButton(
-                  onPressed: s.running
-                      ? null
-                      : () {
-                          unawaited(session.sync.syncAll(full: true));
-                          unawaited(session.progress.retryRefused());
-                        },
-                  child: const Text('Sync now'),
-                ),
-              ],
-            ),
+        ),
+      );
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Space.s5,
+            Space.s6,
+            Space.s5,
+            Space.s10,
           ),
-        ]),
-        _Group('Listening', [_ListeningSync(session)]),
-        const _Group('App update', [UpdateSection()]),
-        _Group('Storage', [StorageSection(session)]),
-        _Group('Appearance', [
-          Wrap(
-            spacing: Space.s2,
-            children: [
-              for (final (value, label) in const [
-                ('system', 'Same as system'),
-                ('light', 'Light'),
-                ('dark', 'Dark'),
-              ])
-                IntrinsicWidth(
-                  child: AppChip(
-                    label: label,
-                    selected: theme == value,
-                    onPressed: () =>
-                        ref.read(themeProvider.notifier).set(value),
+          children: [
+            Text('Settings', style: context.type.display),
+            const SizedBox(height: Space.s6),
+
+            // Active account & server summary
+            _SettingsCard([
+              _NavRow(
+                icon: Symbols.person_rounded,
+                iconBg: context.colors.accentSoft,
+                iconColor: context.colors.accent,
+                title: account.username,
+                subtitle: account.baseUrl.toString(),
+                onTap: () => open('Accounts', () => _AccountsBody(session)),
+              ),
+            ]),
+
+            const SizedBox(height: Space.s5),
+            _SectionLabel('Preferences'),
+            _SettingsCard([
+              ListenableBuilder(
+                listenable: player,
+                builder: (_, _) => _NavRow(
+                  icon: Symbols.headphones_rounded,
+                  iconBg: const Color(0x263B82F6),
+                  iconColor: const Color(0xFF3B82F6),
+                  title: 'Playback',
+                  value:
+                      '${formatSpeed(player.defaultSpeed)} · '
+                      '${player.skipBackSeconds}s/${player.skipForwardSeconds}s',
+                  onTap: () => open('Playback', () => _PlaybackBody(session)),
+                ),
+              ),
+              _NavRow(
+                icon: Symbols.palette_rounded,
+                iconBg: const Color(0x26A855F7),
+                iconColor: const Color(0xFFA855F7),
+                title: 'Appearance',
+                value: '$themeLabel · ${accent.label}',
+                onTap: () => open('Appearance', () => const _AppearanceBody()),
+              ),
+              _NavRow(
+                icon: Symbols.hard_drive_rounded,
+                iconBg: const Color(0x26F59E0B),
+                iconColor: const Color(0xFFF59E0B),
+                title: 'Storage',
+                value: 'Downloads',
+                onTap: () => open('Storage', () => StorageSection(session)),
+              ),
+              _NavRow(
+                icon: Symbols.flag_rounded,
+                iconBg: const Color(0x2610B981),
+                iconColor: const Color(0xFF10B981),
+                title: 'Goals & Backup',
+                onTap: () =>
+                    open('Goals & Backup', () => _GoalsAndBackupBody(session)),
+              ),
+            ]),
+
+            const SizedBox(height: Space.s5),
+            _SectionLabel('Server & Sync'),
+            _SettingsCard([
+              ValueListenableBuilder(
+                valueListenable: session.sync.status,
+                builder: (_, s, _) => _NavRow(
+                  icon: Symbols.sync_rounded,
+                  iconBg: const Color(0x2606B6D4),
+                  iconColor: const Color(0xFF06B6D4),
+                  title: 'Server & Sync',
+                  value: s.running
+                      ? 'Syncing…'
+                      : s.error != null
+                      ? 'Issue'
+                      : s.lastSuccess == null
+                      ? 'Idle'
+                      : 'Up to date',
+                  onTap: () =>
+                      open('Server & Sync', () => _ServerSyncBody(session)),
+                ),
+              ),
+            ]),
+
+            const SizedBox(height: Space.s5),
+            _SectionLabel('App update'),
+            const _SettingsCard([
+              Padding(
+                padding: EdgeInsets.all(Space.s4),
+                child: UpdateSection(),
+              ),
+            ]),
+
+            const SizedBox(height: Space.s6),
+            _SettingsCard([
+              InkWell(
+                borderRadius: BorderRadius.circular(Corner.card),
+                onTap: () => _signOut(context, ref),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Space.s4,
+                    vertical: 14,
+                  ),
+                  child: Center(
+                    child: Text(
+                      'Sign out',
+                      style: context.type.callout.copyWith(
+                        color: context.colors.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: Space.s4),
-          Text('Accent color', style: context.type.callout),
-          const SizedBox(height: Space.s2),
-          Wrap(
-            spacing: Space.s2,
-            runSpacing: Space.s2,
-            children: [
-              for (final preset in AccentPreset.values)
-                IntrinsicWidth(
-                  child: AppChip(
-                    label: preset.label,
-                    selected: ref.watch(accentProvider) == preset,
-                    onPressed: () =>
-                        ref.read(accentProvider.notifier).set(preset),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: Space.s2),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              'Dynamic cover accent in player',
-              style: context.type.callout,
-            ),
-            subtitle: Text(
-              'Tints Now Playing controls with the current book cover hue.',
-              style: context.type.caption.copyWith(
-                color: context.colors.textSecondary,
               ),
-            ),
-            value: ref.watch(dynamicAccentProvider),
-            onChanged: (on) =>
-                ref.read(dynamicAccentProvider.notifier).set(on),
-          ),
-        ]),
-        _Group('Playback', [_PlaybackPrefs(session)]),
-        _Group('Goals & Notes Backup', [_GoalsAndBackup(session)]),
-        _Group('Account', [
-          _SavedAccounts(session),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: context.colors.danger,
-              ),
-              onPressed: () => _signOut(context, ref),
-              child: const Text('Sign out'),
-            ),
-          ),
-        ]),
-      ],
+            ]),
+          ],
+        ),
+      ),
     );
   }
 
@@ -164,6 +194,337 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
+class _SettingsSubpage extends StatelessWidget {
+  const _SettingsSubpage({required this.title, required this.child});
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      leading: const BackButton(),
+      title: Text(title),
+    ),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            Space.s5,
+            Space.s4,
+            Space.s5,
+            Space.s10,
+          ),
+          children: [child],
+        ),
+      ),
+    ),
+  );
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: Space.s3, bottom: Space.s2),
+    child: Text(
+      text.toUpperCase(),
+      style: context.type.caption.copyWith(
+        color: context.colors.textSecondary,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.7,
+      ),
+    ),
+  );
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard(this.children);
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: context.colors.fill,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(Corner.card),
+      side: BorderSide(color: context.colors.separator),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0)
+            Divider(
+              height: 1,
+              indent: Space.s4,
+              endIndent: Space.s4,
+              color: context.colors.separator,
+            ),
+          children[i],
+        ],
+      ],
+    ),
+  );
+}
+
+class _NavRow extends StatelessWidget {
+  const _NavRow({
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.value,
+  });
+
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String? subtitle;
+  final String? value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Space.s4,
+        vertical: 13,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 18, color: iconColor),
+          ),
+          const SizedBox(width: Space.s3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: context.type.callout),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.caption.copyWith(
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (value != null) ...[
+            const SizedBox(width: Space.s2),
+            Text(
+              value!,
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(width: Space.s1),
+          Icon(
+            Symbols.chevron_right_rounded,
+            size: 18,
+            color: context.colors.textTertiary,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Line extends StatelessWidget {
+  const _Line(this.label, this.value);
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: Space.s4,
+      vertical: Space.s3,
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 132,
+          child: Text(
+            label,
+            style: context.type.callout.copyWith(
+              color: context.colors.textSecondary,
+            ),
+          ),
+        ),
+        Expanded(child: Text(value, style: context.type.callout)),
+      ],
+    ),
+  );
+}
+
+class _AppearanceBody extends ConsumerWidget {
+  const _AppearanceBody();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = ref.watch(themeProvider);
+    final accent = ref.watch(accentProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel('Theme'),
+        _SettingsCard([
+          Padding(
+            padding: const EdgeInsets.all(Space.s4),
+            child: Wrap(
+              spacing: Space.s2,
+              runSpacing: Space.s2,
+              children: [
+                for (final (value, label) in const [
+                  ('system', 'System'),
+                  ('light', 'Light'),
+                  ('dark', 'Dark'),
+                ])
+                  IntrinsicWidth(
+                    child: AppChip(
+                      label: label,
+                      selected: theme == value,
+                      onPressed: () =>
+                          ref.read(themeProvider.notifier).set(value),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ]),
+        const SizedBox(height: Space.s5),
+        const _SectionLabel('Accent color'),
+        _SettingsCard([
+          Padding(
+            padding: const EdgeInsets.all(Space.s4),
+            child: Wrap(
+              spacing: Space.s2,
+              runSpacing: Space.s2,
+              children: [
+                for (final preset in AccentPreset.values)
+                  IntrinsicWidth(
+                    child: AppChip(
+                      label: preset.label,
+                      selected: accent == preset,
+                      onPressed: () =>
+                          ref.read(accentProvider.notifier).set(preset),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: Space.s4,
+              vertical: Space.s1,
+            ),
+            title: Text(
+              'Dynamic cover accent in player',
+              style: context.type.callout,
+            ),
+            subtitle: Text(
+              'Tints Now Playing controls with the current cover hue.',
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+            value: ref.watch(dynamicAccentProvider),
+            onChanged: (on) =>
+                ref.read(dynamicAccentProvider.notifier).set(on),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+class _ServerSyncBody extends StatelessWidget {
+  const _ServerSyncBody(this.session);
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final account = session.account;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel('Server'),
+        _SettingsCard([
+          _Line('Address', '${account.baseUrl}'),
+          _Line('Signed in as', account.username),
+          _Line('Server version', account.serverVersion),
+          ValueListenableBuilder(
+            valueListenable: session.live.connected,
+            builder: (_, on, _) =>
+                _Line('Live updates', on ? 'Connected' : 'Not connected'),
+          ),
+        ]),
+        const SizedBox(height: Space.s5),
+        const _SectionLabel('Library & Progress'),
+        _SettingsCard([
+          ValueListenableBuilder(
+            valueListenable: session.sync.status,
+            builder: (context, s, _) => Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.running
+                              ? s.message!
+                              : s.error ??
+                                    (s.lastSuccess == null
+                                        ? 'Not synced since opening'
+                                        : 'Library up to date'),
+                          style: context.type.callout,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: s.running
+                            ? null
+                            : () {
+                                unawaited(session.sync.syncAll(full: true));
+                                unawaited(session.progress.retryRefused());
+                              },
+                        child: const Text('Sync now'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.s2),
+                  _ListeningSync(session),
+                ],
+              ),
+            ),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
 class _ListeningSync extends StatefulWidget {
   const _ListeningSync(this.session);
   final Session session;
@@ -180,76 +541,35 @@ class _ListeningSyncState extends State<_ListeningSync> {
     stream: _waiting,
     builder: (context, snapshot) {
       final w = snapshot.data;
+      final quiet = context.type.caption.copyWith(
+        color: context.colors.textSecondary,
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Line('Progress', switch (w?.sessions) {
-            null || 0 => 'Up to date',
-            1 => '1 session waiting to sync',
-            final n => '$n sessions waiting to sync',
-          }),
-          if (w != null && w.refused > 0)
-            _Line(
-              'Not accepted',
-              '${w.refused} because the book is gone from the server or no '
-                  'longer shared with you. They are kept here. "Sync now" '
-                  'tries again.',
+          Text(
+            switch (w?.sessions) {
+              null || 0 => 'Listening progress is synced.',
+              1 => '1 session waiting to sync.',
+              final n => '$n sessions waiting to sync.',
+            },
+            style: quiet,
+          ),
+          if (w != null && w.refused > 0) ...[
+            const SizedBox(height: Space.s1),
+            Text(
+              '${w.refused} could not be accepted (removed or unshared on the server). Tap Sync now to retry.',
+              style: quiet.copyWith(color: context.colors.warning),
             ),
+          ],
         ],
       );
     },
   );
 }
 
-class _Group extends StatelessWidget {
-  const _Group(this.title, this.children);
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: Space.s8),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 640),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: context.type.title2),
-          const SizedBox(height: Space.s2),
-          ...children,
-        ],
-      ),
-    ),
-  );
-}
-
-class _Line extends StatelessWidget {
-  const _Line(this.label, this.value);
-  final String label, value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: Space.s2),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 140,
-          child: Text(
-            label,
-            style: context.type.callout.copyWith(
-              color: context.colors.textSecondary,
-            ),
-          ),
-        ),
-        Expanded(child: Text(value, style: context.type.callout)),
-      ],
-    ),
-  );
-}
-
-class _PlaybackPrefs extends StatelessWidget {
-  const _PlaybackPrefs(this.session);
+class _PlaybackBody extends StatelessWidget {
+  const _PlaybackBody(this.session);
   final Session session;
 
   @override
@@ -258,174 +578,221 @@ class _PlaybackPrefs extends StatelessWidget {
     return ListenableBuilder(
       listenable: player,
       builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _toggle(
-            context,
-            'Smart rewind on resume',
-            'Rewinds 5–30 seconds after pausing for 2+ minutes.',
-            player.smartRewind,
-            (on) => unawaited(player.setSmartRewind(on)),
-          ),
-          _toggle(
-            context,
-            'Voice boost & loudness leveling',
-            'Evens out quiet and loud narration.',
-            player.voiceBoost,
-            (on) => unawaited(player.setVoiceBoost(on)),
-          ),
-          _toggle(
-            context,
-            'Skip silence',
-            'Trims long pauses between sentences.',
-            player.skipSilence,
-            (on) => unawaited(player.setSkipSilence(on)),
-          ),
-          _toggle(
-            context,
-            'Mono audio',
-            'Combines stereo into one channel for single-earbud listening.',
-            player.monoAudio,
-            (on) => unawaited(player.setMonoAudio(on)),
-          ),
-          _toggle(
-            context,
-            'Shake phone to extend sleep',
-            'Adds +15 min to an active sleep timer when shaken (Android).',
-            player.shakeToExtend,
-            (on) => unawaited(player.setShakeToExtend(on)),
-          ),
-          _toggle(
-            context,
-            'Chime before sleep timer stops',
-            'Plays a subtle sound right before auto-pausing.',
-            player.sleepChime,
-            (on) => unawaited(player.setSleepChime(on)),
-          ),
-          const SizedBox(height: Space.s2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Default speed (all books)', style: context.type.callout),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final s in player.speedPresets)
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: formatSpeed(s),
-                          selected: (player.defaultSpeed - s).abs() < 0.01,
-                          onPressed: () => unawaited(player.setDefaultSpeed(s)),
-                        ),
-                      ),
-                    TextButton(
-                      onPressed: () => unawaited(_editPresets(context, player)),
-                      child: const Text('Edit presets…'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Space.s3),
-                Text('Skip back interval', style: context.type.callout),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final sec in const [10, 15, 30, 45, 60, 90])
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: '${sec}s',
-                          selected: player.skipBackSeconds == sec,
-                          onPressed: () =>
-                              unawaited(player.setSkipBackSeconds(sec)),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: Space.s3),
-                Text('Skip forward interval', style: context.type.callout),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final sec in const [10, 15, 30, 45, 60, 90])
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: '${sec}s',
-                          selected: player.skipForwardSeconds == sec,
-                          onPressed: () =>
-                              unawaited(player.setSkipForwardSeconds(sec)),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: Space.s3),
-                Text(
-                  'Headset & car Next/Prev buttons',
-                  style: context.type.callout,
-                ),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final mode in MediaButtonMode.values)
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: mode.label,
-                          selected: player.mediaButtonMode == mode,
-                          onPressed: () =>
-                              unawaited(player.setMediaButtonMode(mode)),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: Space.s3),
-                Text('EQ preset', style: context.type.callout),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final preset in EqPreset.values)
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: preset.label,
-                          selected: player.eqPreset == preset,
-                          onPressed: () =>
-                              unawaited(player.setEqPreset(preset)),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: Space.s3),
-                Text(
-                  'Auto-sleep on inactivity',
-                  style: context.type.callout,
-                ),
-                const SizedBox(height: Space.s2),
-                Wrap(
-                  spacing: Space.s2,
-                  runSpacing: Space.s2,
-                  children: [
-                    for (final mins in const [0, 15, 30, 60, 90])
-                      IntrinsicWidth(
-                        child: AppChip(
-                          label: mins == 0 ? 'Off' : '${mins}m',
-                          selected: player.autoSleepMinutes == mins,
-                          onPressed: () =>
-                              unawaited(player.setAutoSleepMinutes(mins)),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
+          const _SectionLabel('Audio & Voice'),
+          _SettingsCard([
+            _toggle(
+              context,
+              'Smart rewind on resume',
+              'Steps back 5–30s after a pause.',
+              player.smartRewind,
+              (on) => unawaited(player.setSmartRewind(on)),
             ),
-          ),
+            _toggle(
+              context,
+              'Voice boost',
+              'Levels out quiet and loud narration.',
+              player.voiceBoost,
+              (on) => unawaited(player.setVoiceBoost(on)),
+            ),
+            _toggle(
+              context,
+              'Skip silence',
+              'Trims long pauses between sentences.',
+              player.skipSilence,
+              (on) => unawaited(player.setSkipSilence(on)),
+            ),
+            _toggle(
+              context,
+              'Mono audio',
+              'Combines stereo for single-earbud listening.',
+              player.monoAudio,
+              (on) => unawaited(player.setMonoAudio(on)),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('EQ preset', style: context.type.callout),
+                  const SizedBox(height: Space.s2),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final preset in EqPreset.values)
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: preset.label,
+                            selected: player.eqPreset == preset,
+                            onPressed: () =>
+                                unawaited(player.setEqPreset(preset)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: Space.s5),
+          const _SectionLabel('Speed & Skipping'),
+          _SettingsCard([
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Default speed',
+                          style: context.type.callout,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(_editPresets(context, player)),
+                        child: const Text('Edit presets…'),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final s in player.speedPresets)
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: formatSpeed(s),
+                            selected: (player.defaultSpeed - s).abs() < 0.01,
+                            onPressed: () =>
+                                unawaited(player.setDefaultSpeed(s)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Skip back', style: context.type.callout),
+                  const SizedBox(height: Space.s2),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final sec in const [10, 15, 30, 45, 60, 90])
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: '${sec}s',
+                            selected: player.skipBackSeconds == sec,
+                            onPressed: () =>
+                                unawaited(player.setSkipBackSeconds(sec)),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.s4),
+                  Text('Skip forward', style: context.type.callout),
+                  const SizedBox(height: Space.s2),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final sec in const [10, 15, 30, 45, 60, 90])
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: '${sec}s',
+                            selected: player.skipForwardSeconds == sec,
+                            onPressed: () =>
+                                unawaited(player.setSkipForwardSeconds(sec)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: Space.s5),
+          const _SectionLabel('Sleep Timer'),
+          _SettingsCard([
+            _toggle(
+              context,
+              'Shake to extend',
+              'Adds +15m when shaken (Android).',
+              player.shakeToExtend,
+              (on) => unawaited(player.setShakeToExtend(on)),
+            ),
+            _toggle(
+              context,
+              'Chime before stopping',
+              'Soft sound right before auto-pausing.',
+              player.sleepChime,
+              (on) => unawaited(player.setSleepChime(on)),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Auto-sleep on inactivity', style: context.type.callout),
+                  const SizedBox(height: Space.s2),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final mins in const [0, 15, 30, 60, 90])
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: mins == 0 ? 'Off' : '${mins}m',
+                            selected: player.autoSleepMinutes == mins,
+                            onPressed: () =>
+                                unawaited(player.setAutoSleepMinutes(mins)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: Space.s5),
+          const _SectionLabel('Headset & Car'),
+          _SettingsCard([
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Next / Previous buttons', style: context.type.callout),
+                  const SizedBox(height: Space.s2),
+                  Wrap(
+                    spacing: Space.s2,
+                    runSpacing: Space.s2,
+                    children: [
+                      for (final mode in MediaButtonMode.values)
+                        IntrinsicWidth(
+                          child: AppChip(
+                            label: mode.label,
+                            selected: player.mediaButtonMode == mode,
+                            onPressed: () =>
+                                unawaited(player.setMediaButtonMode(mode)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ]),
         ],
       ),
     );
@@ -477,41 +844,30 @@ class _PlaybackPrefs extends StatelessWidget {
     String subtitle,
     bool value,
     ValueChanged<bool> onChanged,
-  ) => MergeSemantics(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.s2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: context.type.callout),
-                Text(
-                  subtitle,
-                  style: context.type.caption.copyWith(
-                    color: context.colors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch(value: value, onChanged: onChanged),
-        ],
-      ),
+  ) => SwitchListTile(
+    contentPadding: const EdgeInsets.symmetric(
+      horizontal: Space.s4,
+      vertical: 2,
     ),
+    title: Text(title, style: context.type.callout),
+    subtitle: Text(
+      subtitle,
+      style: context.type.caption.copyWith(color: context.colors.textSecondary),
+    ),
+    value: value,
+    onChanged: onChanged,
   );
 }
 
-class _GoalsAndBackup extends StatefulWidget {
-  const _GoalsAndBackup(this.session);
+class _GoalsAndBackupBody extends StatefulWidget {
+  const _GoalsAndBackupBody(this.session);
   final Session session;
 
   @override
-  State<_GoalsAndBackup> createState() => _GoalsAndBackupState();
+  State<_GoalsAndBackupBody> createState() => _GoalsAndBackupBodyState();
 }
 
-class _GoalsAndBackupState extends State<_GoalsAndBackup> {
+class _GoalsAndBackupBodyState extends State<_GoalsAndBackupBody> {
   final _daily = TextEditingController();
   final _yearly = TextEditingController();
 
@@ -572,7 +928,9 @@ class _GoalsAndBackupState extends State<_GoalsAndBackup> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Clipboard did not contain valid backup JSON')),
+        const SnackBar(
+          content: Text('Clipboard did not contain valid backup JSON'),
+        ),
       );
     }
   }
@@ -581,56 +939,67 @@ class _GoalsAndBackupState extends State<_GoalsAndBackup> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _daily,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Daily goal (min)'),
-            ),
+      const _SectionLabel('Listening Goals'),
+      _SettingsCard([
+        Padding(
+          padding: const EdgeInsets.all(Space.s4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _daily,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Daily goal (min)',
+                  ),
+                ),
+              ),
+              const SizedBox(width: Space.s4),
+              Expanded(
+                child: TextField(
+                  controller: _yearly,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Yearly goal (books)',
+                  ),
+                ),
+              ),
+              const SizedBox(width: Space.s2),
+              FilledButton(onPressed: _saveGoals, child: const Text('Save')),
+            ],
           ),
-          const SizedBox(width: Space.s4),
-          Expanded(
-            child: TextField(
-              controller: _yearly,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Yearly goal (books)'),
-            ),
-          ),
-          const SizedBox(width: Space.s2),
-          TextButton(onPressed: _saveGoals, child: const Text('Save')),
-        ],
-      ),
-      const SizedBox(height: Space.s3),
-      Wrap(
-        spacing: Space.s2,
-        children: [
-          TextButton(
-            onPressed: _exportNotes,
-            child: const Text('Copy notes backup'),
-          ),
-          TextButton(
-            onPressed: _importNotes,
-            child: const Text('Restore from clipboard'),
-          ),
-          TextButton(
-            onPressed: () {
-              unawaited(widget.session.notesSync.sync());
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Syncing notes across devices…')),
-              );
-            },
-            child: const Text('Sync notes now'),
-          ),
-        ],
-      ),
+        ),
+      ]),
+      const SizedBox(height: Space.s5),
+      const _SectionLabel('Ratings & Notes Backup'),
+      _SettingsCard([
+        ListTile(
+          leading: const Icon(Symbols.content_copy_rounded, size: 20),
+          title: Text('Copy notes backup', style: context.type.callout),
+          onTap: _exportNotes,
+        ),
+        ListTile(
+          leading: const Icon(Symbols.restore_rounded, size: 20),
+          title: Text('Restore from clipboard', style: context.type.callout),
+          onTap: _importNotes,
+        ),
+        ListTile(
+          leading: const Icon(Symbols.sync_rounded, size: 20),
+          title: Text('Sync notes now', style: context.type.callout),
+          onTap: () {
+            unawaited(widget.session.notesSync.sync());
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Syncing notes across devices…')),
+            );
+          },
+        ),
+      ]),
     ],
   );
 }
 
-class _SavedAccounts extends ConsumerWidget {
-  const _SavedAccounts(this.session);
+class _AccountsBody extends ConsumerWidget {
+  const _AccountsBody(this.session);
   final Session session;
 
   @override
@@ -640,37 +1009,41 @@ class _SavedAccounts extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final a in accounts)
+        const _SectionLabel('Saved accounts'),
+        _SettingsCard([
+          for (final a in accounts)
+            ListTile(
+              title: Text(a.username, style: context.type.callout),
+              subtitle: Text(
+                '${a.baseUrl}',
+                style: context.type.caption.copyWith(
+                  color: context.colors.textSecondary,
+                ),
+              ),
+              trailing: a.id == session.account.id
+                  ? Text(
+                      'Active',
+                      style: context.type.caption.copyWith(
+                        color: context.colors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : TextButton(
+                      onPressed: () => unawaited(controller.switchAccount(a)),
+                      child: const Text('Switch'),
+                    ),
+            ),
           ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(a.username, style: context.type.callout),
-            subtitle: Text(
-              '${a.baseUrl}',
-              style: context.type.caption.copyWith(
-                color: context.colors.textSecondary,
+            leading: Icon(Symbols.add_rounded, color: context.colors.accent),
+            title: Text(
+              'Add another server',
+              style: context.type.callout.copyWith(
+                color: context.colors.accent,
               ),
             ),
-            trailing: a.id == session.account.id
-                ? Text(
-                    'Active',
-                    style: context.type.caption.copyWith(
-                      color: context.colors.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  )
-                : TextButton(
-                    onPressed: () => unawaited(controller.switchAccount(a)),
-                    child: const Text('Switch'),
-                  ),
+            onTap: () => unawaited(controller.addServer()),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => unawaited(controller.addServer()),
-            child: const Text('Add another server'),
-          ),
-        ),
+        ]),
       ],
     );
   }
