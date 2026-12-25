@@ -357,8 +357,12 @@ void main() {
     await signIn(tester);
     await picture(tester, 'phone-library-dark');
     await tester.tap(find.text('Dune'));
-    await settle(tester, until: find.textContaining('chapters'));
+    await settle(tester, until: find.byTooltip('More options'));
     await picture(tester, 'phone-book-dark');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await settle(tester, until: find.textContaining('chapters'));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+    await settle(tester);
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
     // Any overflow is reported as a test failure.
@@ -573,8 +577,8 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Library').first);
     await settle(tester);
     await tester.tap(find.text('Dracula'));
-    await settle(tester, until: find.text('Add to Planned'));
-    await tester.tap(find.text('Add to Planned'));
+    await settle(tester, until: find.text('Plan'));
+    await tester.tap(find.text('Plan'));
     await settle(tester, until: find.text('Planned'));
     await onServer(tester, ['sapiens', 'hobbit', 'martian', 'dracula']);
     await tester.tap(find.byTooltip('Back'));
@@ -926,7 +930,7 @@ void main() {
 
     // Here too, a press opens the book and the button plays it.
     await tester.tap(find.text('Dune').last);
-    await settle(tester, until: find.text('Mark as finished'));
+    await settle(tester, until: find.byTooltip('More options'));
     expect(engine.playing, isFalse);
     await tester.tap(find.byTooltip('Back'));
     await settle(tester);
@@ -1071,7 +1075,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Dune, about this book'));
     await settle(tester);
     expect(shut, findsNothing);
-    expect(find.text('Mark as finished'), findsOneWidget);
+    expect(find.byTooltip('More options'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Open player, Dune').last);
     await settle(tester, until: shut);
 

@@ -171,8 +171,9 @@ void openRelated(BuildContext context, Related related) =>
 
 /// The authors of a book. Each one opens all of their books.
 class AuthorLinks extends ConsumerWidget {
-  const AuthorLinks(this.item, {super.key});
+  const AuthorLinks(this.item, {this.centered = false, super.key});
   final ItemRow item;
+  final bool centered;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -181,10 +182,15 @@ class AuthorLinks extends ConsumerWidget {
         const [];
     // The plain text holds the place until the names are there.
     if (names.isEmpty) {
-      return Text(item.authorDisplay ?? '', style: context.type.headline);
+      return Text(
+        item.authorDisplay ?? '',
+        textAlign: centered ? TextAlign.center : TextAlign.start,
+        style: context.type.headline,
+      );
     }
     return Wrap(
       spacing: Space.s3,
+      alignment: centered ? WrapAlignment.center : WrapAlignment.start,
       children: [
         for (final name in names)
           Tooltip(
@@ -246,8 +252,9 @@ class BookTitle extends ConsumerWidget {
 
 /// "Dune #2". Each series opens its books, unless this is the only one.
 class SeriesLinks extends ConsumerWidget {
-  const SeriesLinks(this.item, {super.key});
+  const SeriesLinks(this.item, {this.centered = false, super.key});
   final ItemRow item;
+  final bool centered;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -255,6 +262,7 @@ class SeriesLinks extends ConsumerWidget {
     if (series.isEmpty) {
       return Text(
         item.seriesDisplay ?? '',
+        textAlign: centered ? TextAlign.center : TextAlign.start,
         style: context.type.callout.copyWith(
           color: context.colors.textSecondary,
         ),
@@ -262,6 +270,7 @@ class SeriesLinks extends ConsumerWidget {
     }
     return Wrap(
       spacing: Space.s3,
+      alignment: centered ? WrapAlignment.center : WrapAlignment.start,
       children: [
         for (final s in series)
           Tooltip(
@@ -275,8 +284,9 @@ class SeriesLinks extends ConsumerWidget {
                   final n? when n.isNotEmpty => '${s.name} #$n',
                   _ => s.name,
                 },
-                style: context.type.headline.copyWith(
+                style: context.type.callout.copyWith(
                   color: context.colors.accent,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
@@ -288,8 +298,9 @@ class SeriesLinks extends ConsumerWidget {
 
 /// The narrators of a book. Each one opens all books they narrated.
 class NarratorLinks extends ConsumerWidget {
-  const NarratorLinks(this.item, {super.key});
+  const NarratorLinks(this.item, {this.showPrefix = true, super.key});
   final ItemRow item;
+  final bool showPrefix;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -300,14 +311,19 @@ class NarratorLinks extends ConsumerWidget {
         ref.watch(namesProvider((item: item, by: Relation.narrator))).value ??
         const [];
     if (names.isEmpty) {
-      return Text('Read by ${item.narratorDisplay}', style: quiet);
+      return Text(
+        showPrefix
+            ? 'Read by ${item.narratorDisplay}'
+            : (item.narratorDisplay ?? ''),
+        style: quiet,
+      );
     }
     return Wrap(
       spacing: Space.s2,
       runSpacing: 2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text('Read by', style: quiet),
+        if (showPrefix) Text('Read by', style: quiet),
         for (final name in names)
           Tooltip(
             message: 'All books narrated by $name',

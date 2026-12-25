@@ -64,6 +64,17 @@ final _detailsProvider = FutureProvider.autoDispose.family<bool, String>((
   }
 }, retry: (_, _) => null);
 
+final _ratingProvider = StreamProvider.autoDispose.family<ItemNoteRow?, String>((
+  ref,
+  id,
+) {
+  final session = ref.watch(sessionProvider);
+  if (session == null) return const Stream.empty();
+  return (session.db.select(
+    session.db.itemNote,
+  )..where((n) => n.itemId.equals(id))).watchSingleOrNull();
+});
+
 class BookScreen extends ConsumerWidget {
   const BookScreen({required this.itemId, super.key});
   final String itemId;
@@ -72,8 +83,10 @@ class BookScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(_itemProvider(itemId));
     final item = async.value;
+    final progress = ref.watch(_progressProvider(itemId)).value;
     final chapters = ref.watch(_chaptersProvider(itemId)).value ?? const [];
     final details = ref.watch(_detailsProvider(itemId));
+    final player = ref.watch(playerProvider);
     final wide = MediaQuery.sizeOf(context).width >= 720;
     final session = ref.watch(sessionProvider);
     final coverFuture = (session != null && item != null && item.hasCover)
@@ -88,24 +101,25 @@ class BookScreen extends ConsumerWidget {
               left: 0,
               right: 0,
               top: 0,
-              height: 360,
+              height: 560,
               child: IgnorePointer(
                 child: FutureBuilder<File?>(
                   future: coverFuture,
                   builder: (context, snap) {
                     final file = snap.data;
                     if (file == null) return const SizedBox.shrink();
+                    final canvas = context.colors.canvas;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         Opacity(
-                          opacity: 0.24,
+                          opacity: 0.28,
                           child: Transform.scale(
-                            scale: 1.2,
+                            scale: 1.25,
                             child: ImageFiltered(
                               imageFilter: ui.ImageFilter.blur(
-                                sigmaX: 30,
-                                sigmaY: 30,
+                                sigmaX: 40,
+                                sigmaY: 40,
                               ),
                               child: Image.file(
                                 file,
@@ -123,9 +137,12 @@ class BookScreen extends ConsumerWidget {
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.38, 0.72, 1.0],
                               colors: [
-                                Colors.transparent,
-                                context.colors.canvas,
+                                canvas.withValues(alpha: 0.18),
+                                canvas.withValues(alpha: 0.45),
+                                canvas.withValues(alpha: 0.88),
+                                canvas,
                               ],
                             ),
                           ),
@@ -140,97 +157,105 @@ class BookScreen extends ConsumerWidget {
             child: CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.all(Space.s2),
-                      child: IconButton(
-                        tooltip: 'Back',
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Symbols.arrow_back_rounded),
-                      ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Space.s2,
+                      vertical: Space.s2,
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Back',
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Symbols.arrow_back_rounded),
+                        ),
+                        const Spacer(),
+                        if (item != null && player != null)
+                          _BookMoreMenu(item, progress, player),
+                      ],
                     ),
                   ),
                 ),
-            if (item == null)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: async.isLoading
-                    ? const SizedBox.shrink()
-                    : const EmptyState('This book is no longer available.'),
-              )
-            else ...[
-              _centered(
-                SliverToBoxAdapter(
-                  child: _About(
-                    item,
-                    ref.watch(_progressProvider(itemId)).value,
-                    wide: wide,
+                if (item == null)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: async.isLoading
+                        ? const SizedBox.shrink()
+                        : const EmptyState('This book is no longer available.'),
+                  )
+                else ...[
+                  _centered(
+                    SliverToBoxAdapter(
+                      child: _About(item, progress, wide: wide),
+                    ),
                   ),
-                ),
-              ),
-              // Before the chapters, since there can be hundreds of those.
-              if (item.seriesDisplay != null)
-                for (final name
-                    in ref
-                            .watch(
-                              namesProvider((item: item, by: Relation.series)),
-                            )
-                            .value ??
-                        const <String>[])
-                  _centered(SeriesSection(item, name, key: ValueKey(name))),
-              if (chapters.isEmpty && !(details.value ?? false))
-                _centered(
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: Space.s8),
-                      child: Text(
-                        details.isLoading
-                            ? 'Loading chapters…'
-                            : 'Chapters will load when the server can be '
-                                  'reached.',
-                        style: context.type.callout.copyWith(
-                          color: context.colors.textSecondary,
+                  // Before the chapters, since there can be hundreds of those.
+                  if (item.seriesDisplay != null)
+                    for (final name
+                        in ref
+                                .watch(
+                                  namesProvider((
+                                    item: item,
+                                    by: Relation.series,
+                                  )),
+                                )
+                                .value ??
+                            const <String>[])
+                      _centered(SeriesSection(item, name, key: ValueKey(name))),
+                  if (chapters.isEmpty && !(details.value ?? false))
+                    _centered(
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: Space.s8),
+                          child: Text(
+                            details.isLoading
+                                ? 'Loading chapters…'
+                                : 'Chapters will load when the server can be '
+                                      'reached.',
+                            style: context.type.callout.copyWith(
+                              color: context.colors.textSecondary,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              if (chapters.isNotEmpty) ...[
-                _centered(
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(
-                        top: Space.s8,
-                        bottom: Space.s2,
-                      ),
-                      child: Text(
-                        chapters.length == 1
-                            ? '1 chapter'
-                            : '${chapters.length} chapters',
-                        style: context.type.title2,
+                  if (chapters.isNotEmpty) ...[
+                    _centered(
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                            top: Space.s8,
+                            bottom: Space.s2,
+                          ),
+                          child: Text(
+                            chapters.length == 1
+                                ? '1 chapter'
+                                : '${chapters.length} chapters',
+                            style: context.type.title2,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                _centered(
-                  SliverList.separated(
-                    itemCount: chapters.length,
-                    separatorBuilder: (context, _) =>
-                        Divider(height: 1, color: context.colors.separator),
-                    itemBuilder: (context, i) => _Chapter(
-                      chapters[i],
-                      onPressed: () => ref
-                          .read(playerProvider)
-                          ?.open(itemId, at: chapters[i].startS),
+                    _centered(
+                      SliverList.separated(
+                        itemCount: chapters.length,
+                        separatorBuilder: (context, _) =>
+                            Divider(height: 1, color: context.colors.separator),
+                        itemBuilder: (context, i) => _Chapter(
+                          chapters[i],
+                          onPressed: () => ref
+                              .read(playerProvider)
+                              ?.open(itemId, at: chapters[i].startS),
+                        ),
+                      ),
                     ),
+                  ],
+                  const SliverPadding(
+                    padding: EdgeInsets.only(bottom: Space.s12),
                   ),
-                ),
+                ],
               ],
-              const SliverPadding(padding: EdgeInsets.only(bottom: Space.s12)),
-            ],
-          ],
-        ),
+            ),
           ),
         ],
       ),
@@ -248,6 +273,80 @@ class BookScreen extends ConsumerWidget {
   );
 }
 
+class _BookMoreMenu extends ConsumerWidget {
+  const _BookMoreMenu(this.item, this.progress, this.player);
+  final ItemRow item;
+  final ProgressRow? progress;
+  final BookPlayer player;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    final finished = progress?.isFinished ?? false;
+    final started = !finished && (progress?.positionS ?? 0) > 0;
+    final canHide = session != null && started && !(progress?.hidden ?? false);
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'More options',
+      color: context.colors.raised,
+      icon: const Icon(Symbols.more_horiz_rounded),
+      onSelected: (action) => action(),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: () => player.setFinished(item.id, finished: !finished),
+          child: Row(
+            children: [
+              Icon(
+                finished
+                    ? Symbols.replay_rounded
+                    : Symbols.check_circle_rounded,
+                size: 20,
+              ),
+              const SizedBox(width: Space.s3),
+              Text(finished ? 'Mark as not finished' : 'Mark as finished'),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: () => unawaited(
+            showAddToShelfSheet(
+              context,
+              ref,
+              itemId: item.id,
+              libraryId: item.libraryId,
+              title: item.title,
+            ),
+          ),
+          child: const Row(
+            children: [
+              Icon(Symbols.library_add_rounded, size: 20),
+              SizedBox(width: Space.s3),
+              Text('Add to shelf'),
+            ],
+          ),
+        ),
+        if (canHide)
+          PopupMenuItem(
+            value: () => unawaited(
+              removeFromContinueListening(
+                context,
+                session,
+                item.id,
+                item.title,
+              ),
+            ),
+            child: const Row(
+              children: [
+                Icon(Symbols.visibility_off_rounded, size: 20),
+                SizedBox(width: Space.s3),
+                Text('Remove from Continue'),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _About extends ConsumerWidget {
   const _About(this.item, this.progress, {required this.wide});
   final ItemRow item;
@@ -256,8 +355,20 @@ class _About extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cover = SizedBox(
-      width: wide ? 280 : 240,
+    final player = ref.watch(playerProvider);
+    final rating = ref.watch(_ratingProvider(item.id)).value?.rating ?? 0;
+    final cover = Container(
+      width: wide ? 260 : 220,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(Corner.coverHero),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.36),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
       child: Cover(
         itemId: item.id,
         version: item.updatedAt,
@@ -265,110 +376,311 @@ class _About extends ConsumerWidget {
         radius: Corner.coverHero,
       ),
     );
-    final details = _details(context, ref.watch(playerProvider));
-    return wide
-        ? Row(
+    final header = _heroInfo(context, player, rating, centered: !wide);
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CompanionFilesSection(item.id),
+        if (item.description != null &&
+            item.description!.trim().isNotEmpty) ...[
+          const SizedBox(height: Space.s6),
+          _CollapsibleDescription(htmlToText(item.description!)),
+        ],
+        const SizedBox(height: Space.s6),
+        _DetailsCard(item),
+      ],
+    );
+
+    if (wide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               cover,
               const SizedBox(width: Space.s8),
-              Expanded(child: details),
+              Expanded(child: header),
             ],
-          )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(child: cover),
-              const SizedBox(height: Space.s6),
-              details,
-            ],
-          );
+          ),
+          body,
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: Space.s2),
+        Center(child: cover),
+        const SizedBox(height: Space.s6),
+        header,
+        body,
+      ],
+    );
   }
 
-  Widget _details(BuildContext context, BookPlayer? player) {
+  Widget _heroInfo(
+    BuildContext context,
+    BookPlayer? player,
+    int rating, {
+    required bool centered,
+  }) {
     final quiet = context.type.callout.copyWith(
       color: context.colors.textSecondary,
     );
     final p = progress;
     final percent = p == null || item.durationS <= 0
         ? 0.0
-        : p.positionS / item.durationS;
+        : (p.positionS / item.durationS).clamp(0.0, 1.0);
+    final meta = [
+      if (item.durationS > 0) formatDuration(item.durationS),
+      if (item.publishedYear != null) '${item.publishedYear}',
+      if (rating > 0) '★ $rating',
+    ].join(' · ');
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: centered
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       children: [
-        BookTitle(item),
-        if (item.subtitle != null) Text(item.subtitle!, style: quiet),
-        const SizedBox(height: Space.s2),
-        if (item.authorDisplay != null)
-          AuthorLinks(item, key: ValueKey(item.id)),
-        const SizedBox(height: Space.s1),
-        if (item.narratorDisplay != null)
-          NarratorLinks(item, key: ValueKey('${item.id} narrator')),
-        if (item.seriesDisplay != null)
-          SeriesLinks(item, key: ValueKey('${item.id} series')),
-        Text(
-          [
-            formatDuration(item.durationS),
-            if (item.publishedYear != null) '${item.publishedYear}',
-            ?item.publisher,
-          ].join(' · '),
-          style: quiet,
+        DefaultTextStyle.merge(
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          child: BookTitle(item),
         ),
-        const SizedBox(height: Space.s2),
-        Wrap(
-          spacing: Space.s2,
-          runSpacing: Space.s1,
-          children: [
-            if (item.sizeBytes > 0) _SpecPill(formatBytes(item.sizeBytes)),
-            if (item.numTracks > 0)
-              _SpecPill(
-                '${item.numTracks} ${item.numTracks == 1 ? 'track' : 'tracks'}',
-              ),
-            if (item.language != null && item.language!.trim().isNotEmpty)
-              _SpecPill(item.language!),
-          ],
-        ),
-        const SizedBox(height: Space.s2),
-        _InlineStarRating(item.id),
-        if (p != null && p.isFinished)
-          Padding(
-            padding: const EdgeInsets.only(top: Space.s4),
-            child: Text(
-              'Finished',
-              style: context.type.headline.copyWith(
-                color: context.colors.success,
-              ),
-            ),
-          )
-        else if (percent > 0) ...[
-          const SizedBox(height: Space.s4),
-          ThinProgress(percent),
+        if (item.subtitle != null && item.subtitle!.trim().isNotEmpty) ...[
           const SizedBox(height: Space.s1),
           Text(
-            player != null && player.book?.item.id == item.id
-                ? formatDurationLeft(
-                    item.durationS - p!.positionS,
-                    player.speed,
-                  )
-                : '${formatDuration(item.durationS - p!.positionS)} left',
+            item.subtitle!,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
+            style: quiet,
+          ),
+        ],
+        if (item.authorDisplay != null) ...[
+          const SizedBox(height: Space.s2),
+          AuthorLinks(item, key: ValueKey(item.id), centered: centered),
+        ],
+        if (item.seriesDisplay != null) ...[
+          const SizedBox(height: Space.s1),
+          SeriesLinks(
+            item,
+            key: ValueKey('${item.id} series'),
+            centered: centered,
+          ),
+        ],
+        if (meta.isNotEmpty) ...[
+          const SizedBox(height: Space.s2),
+          Text(
+            meta,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
             style: context.type.caption.copyWith(
               color: context.colors.textSecondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+        if (p != null && p.isFinished) ...[
+          const SizedBox(height: Space.s4),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.s3,
+              vertical: 4,
+            ),
+            decoration: BoxDecoration(
+              color: context.colors.success.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(Corner.pill),
+            ),
+            child: Text(
+              'Finished',
+              style: context.type.caption.copyWith(
+                color: context.colors.success,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ] else if (percent > 0) ...[
+          const SizedBox(height: Space.s4),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: centered ? double.infinity : 420,
+            ),
+            child: Column(
+              crossAxisAlignment: centered
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                ThinProgress(percent),
+                const SizedBox(height: 6),
+                Text(
+                  player != null && player.book?.item.id == item.id
+                      ? formatDurationLeft(
+                          item.durationS - p!.positionS,
+                          player.speed,
+                        )
+                      : '${formatDuration(item.durationS - p!.positionS)} left',
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
         ],
         if (player != null) ...[
           const SizedBox(height: Space.s5),
-          _Actions(item, progress, player),
-        ],
-        _CompanionFilesSection(item.id),
-        if (item.description != null) ...[
-          const SizedBox(height: Space.s5),
-          SelectableText(
-            htmlToText(item.description!),
-            style: context.type.body,
-          ),
+          _Actions(item, progress, player, wide: !centered),
         ],
       ],
+    );
+  }
+}
+
+class _CollapsibleDescription extends StatefulWidget {
+  const _CollapsibleDescription(this.text);
+  final String text;
+
+  @override
+  State<_CollapsibleDescription> createState() =>
+      _CollapsibleDescriptionState();
+}
+
+class _CollapsibleDescriptionState extends State<_CollapsibleDescription> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final long = widget.text.length > 320;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!long || _expanded)
+          SelectableText(
+            widget.text,
+            style: context.type.body.copyWith(
+              height: 1.55,
+              color: context.colors.text.withValues(alpha: 0.92),
+            ),
+          )
+        else
+          Text(
+            widget.text,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: context.type.body.copyWith(
+              height: 1.55,
+              color: context.colors.text.withValues(alpha: 0.92),
+            ),
+          ),
+        if (long)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.s1),
+            child: Pressable(
+              onPressed: () => setState(() => _expanded = !_expanded),
+              child: Text(
+                _expanded ? 'Show less' : 'More',
+                style: context.type.callout.copyWith(
+                  color: context.colors.accent,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DetailsCard extends ConsumerWidget {
+  const _DetailsCard(this.item);
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rows = <(String, Widget)>[
+      if (item.narratorDisplay != null &&
+          item.narratorDisplay!.trim().isNotEmpty)
+        (
+          'Narrator',
+          NarratorLinks(
+            item,
+            key: ValueKey('${item.id} narrator'),
+            showPrefix: false,
+          ),
+        ),
+      if (item.publisher != null && item.publisher!.trim().isNotEmpty)
+        ('Publisher', Text(item.publisher!, style: context.type.callout)),
+      if (item.sizeBytes > 0)
+        (
+          'Size',
+          Text(
+            formatBytes(item.sizeBytes),
+            style: context.type.callout.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      if (item.numTracks > 0)
+        (
+          'Tracks',
+          Text(
+            '${item.numTracks}',
+            style: context.type.callout.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      if (item.language != null && item.language!.trim().isNotEmpty)
+        ('Language', Text(item.language!, style: context.type.callout)),
+      ('Your rating', _InlineStarRating(item.id)),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        color: context.colors.fill,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.colors.separator),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                indent: Space.s4,
+                endIndent: Space.s4,
+                color: context.colors.separator,
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Space.s4,
+                vertical: Space.s3,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 96,
+                    child: Text(
+                      rows[i].$1,
+                      style: context.type.callout.copyWith(
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Space.s3),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: DefaultTextStyle.merge(
+                        textAlign: TextAlign.end,
+                        child: rows[i].$2,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -428,7 +740,7 @@ class _CompanionFilesSectionState
         ref.watch(_companionFilesProvider(widget.itemId)).value ?? const [];
     if (files.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(top: Space.s4),
+      padding: const EdgeInsets.only(top: Space.s5),
       child: Wrap(
         spacing: Space.s2,
         runSpacing: Space.s2,
@@ -461,10 +773,11 @@ class _CompanionFilesSectionState
 }
 
 class _Actions extends StatelessWidget {
-  const _Actions(this.item, this.progress, this.player);
+  const _Actions(this.item, this.progress, this.player, {required this.wide});
   final ItemRow item;
   final ProgressRow? progress;
   final BookPlayer player;
+  final bool wide;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -475,62 +788,144 @@ class _Actions extends StatelessWidget {
       final finished = progress?.isFinished ?? false;
       final started = !finished && (progress?.positionS ?? 0) > 0;
       final queued = player.playNextQueue.contains(item.id);
-      return Wrap(
-        spacing: Space.s2,
-        runSpacing: Space.s2,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      final primary = SizedBox(
+        width: wide ? null : double.infinity,
+        height: 50,
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: Space.s6),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => playing ? player.pause() : player.open(item.id),
+          icon: Icon(
+            playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+            fill: 1,
+          ),
+          label: Text(
+            playing
+                ? 'Pause'
+                : started
+                ? 'Resume'
+                : finished
+                ? 'Play again'
+                : 'Play',
+          ),
+        ),
+      );
+      final tiles = ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: wide ? 420 : double.infinity),
+        child: Row(
+          children: [
+            Expanded(
+              child: _ActionTile(
+                icon: queued
+                    ? Symbols.playlist_add_check_rounded
+                    : Symbols.queue_music_rounded,
+                label: queued ? 'Queued' : 'Queue',
+                tooltip: queued ? 'Remove from queue' : 'Play next',
+                active: queued,
+                onPressed: () => unawaited(
+                  queued
+                      ? player.removeFromQueue(item.id)
+                      : player.addToQueue(item.id),
+                ),
+              ),
+            ),
+            if (!finished) ...[
+              const SizedBox(width: Space.s2),
+              Expanded(child: _PlanTile(item)),
+            ],
+            const SizedBox(width: Space.s2),
+            Expanded(child: _ShelfTile(item)),
+            const SizedBox(width: Space.s2),
+            Expanded(child: DownloadButton(item.id, tile: true)),
+          ],
+        ),
+      );
+      return Column(
+        crossAxisAlignment: wide
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.stretch,
         children: [
-          FilledButton.icon(
-            onPressed: () => playing ? player.pause() : player.open(item.id),
-            icon: Icon(
-              playing ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
-              fill: 1,
-            ),
-            label: Text(
-              playing
-                  ? 'Pause'
-                  : started
-                  ? 'Resume'
-                  : finished
-                  ? 'Play again'
-                  : 'Play',
-            ),
-          ),
-          TextButton.icon(
-            onPressed: () => unawaited(
-              queued
-                  ? player.removeFromQueue(item.id)
-                  : player.addToQueue(item.id),
-            ),
-            icon: Icon(
-              queued
-                  ? Symbols.playlist_add_check_rounded
-                  : Symbols.queue_music_rounded,
-              size: 20,
-            ),
-            label: Text(queued ? 'In queue' : 'Play next'),
-          ),
-          TextButton(
-            onPressed: () => player.setFinished(item.id, finished: !finished),
-            child: Text(finished ? 'Mark as not finished' : 'Mark as finished'),
-          ),
-          if (!finished) _PlanButton(item),
-          _AddToShelfButton(item),
-          if (started && !(progress?.hidden ?? false))
-            _RemoveFromContinueButton(item),
-          DownloadButton(item.id, label: true),
+          primary,
+          const SizedBox(height: Space.s3),
+          tiles,
         ],
       );
     },
   );
 }
 
-class _AddToShelfButton extends ConsumerWidget {
-  const _AddToShelfButton(this.item);
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.tooltip,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final String? tooltip;
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? context.colors.accent : context.colors.text;
+    final tile = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onPressed,
+        child: Container(
+          width: double.infinity,
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: Space.s1),
+          decoration: BoxDecoration(
+            color: active
+                ? context.colors.accent.withValues(alpha: 0.14)
+                : context.colors.fill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: active
+                  ? context.colors.accent.withValues(alpha: 0.35)
+                  : context.colors.separator,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20, color: color, fill: active ? 1 : 0),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.type.caption.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return tooltip == null ? tile : Tooltip(message: tooltip!, child: tile);
+  }
+}
+
+class _ShelfTile extends ConsumerWidget {
+  const _ShelfTile(this.item);
   final ItemRow item;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => TextButton.icon(
+  Widget build(BuildContext context, WidgetRef ref) => _ActionTile(
+    icon: Symbols.library_add_rounded,
+    label: 'Shelf',
+    tooltip: 'Add to shelf',
     onPressed: () => unawaited(
       showAddToShelfSheet(
         context,
@@ -540,49 +935,30 @@ class _AddToShelfButton extends ConsumerWidget {
         title: item.title,
       ),
     ),
-    icon: const Icon(Symbols.library_add_rounded, size: 20),
-    label: const Text('Add to shelf'),
   );
 }
 
-class _RemoveFromContinueButton extends ConsumerWidget {
-  const _RemoveFromContinueButton(this.item);
-  final ItemRow item;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(sessionProvider);
-    if (session == null) return const SizedBox.shrink();
-    return TextButton.icon(
-      onPressed: () => unawaited(
-        removeFromContinueListening(context, session, item.id, item.title),
-      ),
-      icon: const Icon(Symbols.visibility_off_rounded, size: 18),
-      label: const Text('Remove from Continue'),
-    );
-  }
-}
-
-class _PlanButton extends ConsumerWidget {
-  const _PlanButton(this.item);
+class _PlanTile extends ConsumerWidget {
+  const _PlanTile(this.item);
   final ItemRow item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
     final planned = ref.watch(isPlannedProvider(item.id)).value;
-    if (session == null || planned == null) return const SizedBox.shrink();
-    return TextButton.icon(
+    if (session == null || planned == null) return const SizedBox(height: 62);
+    return _ActionTile(
+      icon: planned
+          ? Symbols.bookmark_added_rounded
+          : Symbols.bookmark_add_rounded,
+      label: planned ? 'Planned' : 'Plan',
+      tooltip: planned ? 'Remove from Planned' : 'Add to Planned',
+      active: planned,
       onPressed: () => session.progress.editPlanned<void>(
         (s, now) => planned
             ? s.remove(item.libraryId, item.id, now)
             : s.add(item.libraryId, item.id, now),
       ),
-      icon: Icon(
-        planned ? Symbols.bookmark_added_rounded : Symbols.bookmark_add_rounded,
-        size: 20,
-      ),
-      label: Text(planned ? 'Planned' : 'Add to Planned'),
     );
   }
 }
@@ -617,28 +993,6 @@ class _Chapter extends StatelessWidget {
   );
 }
 
-class _SpecPill extends StatelessWidget {
-  const _SpecPill(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: Space.s2, vertical: 3),
-    decoration: BoxDecoration(
-      color: context.colors.fill,
-      borderRadius: BorderRadius.circular(Corner.pill),
-      border: Border.all(color: context.colors.separator),
-    ),
-    child: Text(
-      label,
-      style: context.type.caption.copyWith(
-        color: context.colors.textSecondary,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    ),
-  );
-}
-
 class _InlineStarRating extends ConsumerWidget {
   const _InlineStarRating(this.itemId);
   final String itemId;
@@ -647,55 +1001,37 @@ class _InlineStarRating extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
     if (session == null) return const SizedBox.shrink();
-    return StreamBuilder<ItemNoteRow?>(
-      stream: (session.db.select(
-        session.db.itemNote,
-      )..where((n) => n.itemId.equals(itemId))).watchSingleOrNull(),
-      builder: (context, snap) {
-        final current = snap.data;
-        final stars = current?.rating ?? 0;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var n = 1; n <= 5; n++)
-              IconButton(
-                tooltip: n == stars ? 'Clear rating' : 'Rate $n of 5',
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(2),
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  unawaited(
-                    NotesStore(session.db).save(
-                      itemId,
-                      rating: n == stars ? null : n,
-                      note: current?.note,
-                    ),
-                  );
-                },
-                icon: Icon(
-                  Symbols.star_rounded,
-                  size: 22,
-                  fill: n <= stars ? 1 : 0,
-                  color: n <= stars
-                      ? context.colors.accent
-                      : context.colors.textTertiary,
+    final current = ref.watch(_ratingProvider(itemId)).value;
+    final stars = current?.rating ?? 0;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var n = 1; n <= 5; n++)
+          IconButton(
+            tooltip: n == stars ? 'Clear rating' : 'Rate $n of 5',
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(2),
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            onPressed: () {
+              unawaited(HapticFeedback.selectionClick());
+              unawaited(
+                NotesStore(session.db).save(
+                  itemId,
+                  rating: n == stars ? null : n,
+                  note: current?.note,
                 ),
-              ),
-            if (stars > 0)
-              Padding(
-                padding: const EdgeInsets.only(left: Space.s1),
-                child: Text(
-                  '$stars/5',
-                  style: context.type.caption.copyWith(
-                    color: context.colors.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
+              );
+            },
+            icon: Icon(
+              Symbols.star_rounded,
+              size: 20,
+              fill: n <= stars ? 1 : 0,
+              color: n <= stars
+                  ? context.colors.accent
+                  : context.colors.textTertiary,
+            ),
+          ),
+      ],
     );
   }
 }

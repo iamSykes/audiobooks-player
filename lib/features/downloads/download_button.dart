@@ -43,21 +43,43 @@ String downloadStatus(DownloadRow d, ActiveDownload? active) {
 
 /// Shows the state of a book's download and offers the next step.
 class DownloadButton extends ConsumerWidget {
-  const DownloadButton(this.itemId, {this.label = false, super.key});
+  const DownloadButton(
+    this.itemId, {
+    this.label = false,
+    this.tile = false,
+    super.key,
+  });
   final String itemId;
 
   /// Adds words, for the book page.
   final bool label;
 
+  /// Renders as a compact vertical icon+label tile for the book action row.
+  final bool tile;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
     final state = ref.watch(downloadProvider(itemId));
-    if (session == null || !state.hasValue) return const SizedBox.shrink();
+    if (session == null || !state.hasValue) {
+      return tile ? const SizedBox(height: 62) : const SizedBox.shrink();
+    }
     final downloads = session.downloads;
     final row = state.value;
     if (row == null) {
       if (!(ref.watch(mayDownloadProvider).value ?? true)) {
+        if (tile) {
+          return _tileWidget(
+            context,
+            icon: Icon(
+              Symbols.download_for_offline_rounded,
+              size: 20,
+              color: context.colors.textTertiary,
+            ),
+            text: 'No offline',
+            onPressed: null,
+          );
+        }
         return label
             ? Padding(
                 padding: const EdgeInsets.all(Space.s2),
@@ -70,6 +92,18 @@ class DownloadButton extends ConsumerWidget {
               )
             : const SizedBox.shrink();
       }
+      if (tile) {
+        return _tileWidget(
+          context,
+          icon: Icon(
+            Symbols.download_rounded,
+            size: 20,
+            color: context.colors.text,
+          ),
+          text: 'Download',
+          onPressed: () => unawaited(_add(context, downloads)),
+        );
+      }
       return _button(
         icon: const Icon(Symbols.download_rounded, size: 20),
         text: 'Download',
@@ -78,6 +112,40 @@ class DownloadButton extends ConsumerWidget {
     }
     switch (row.status) {
       case 'complete':
+        final menuChild = tile
+            ? _tileBody(
+                context,
+                icon: Icon(
+                  Symbols.download_done_rounded,
+                  size: 20,
+                  color: context.colors.accent,
+                ),
+                text: 'Downloaded',
+                active: true,
+              )
+            : Padding(
+                padding: const EdgeInsets.all(Space.s2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.download_done_rounded,
+                      size: 20,
+                      color: context.colors.accent,
+                    ),
+                    if (label)
+                      Padding(
+                        padding: const EdgeInsets.only(left: Space.s2),
+                        child: Text(
+                          'Downloaded',
+                          style: context.type.headline.copyWith(
+                            color: context.colors.accent,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
         return PopupMenuButton<VoidCallback>(
           tooltip: 'Downloaded',
           color: context.colors.raised,
@@ -94,31 +162,23 @@ class DownloadButton extends ConsumerWidget {
               child: const Text('Delete download'),
             ),
           ],
-          child: Padding(
-            padding: const EdgeInsets.all(Space.s2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Symbols.download_done_rounded,
-                  size: 20,
-                  color: context.colors.accent,
-                ),
-                if (label)
-                  Padding(
-                    padding: const EdgeInsets.only(left: Space.s2),
-                    child: Text(
-                      'Downloaded',
-                      style: context.type.headline.copyWith(
-                        color: context.colors.accent,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          child: menuChild,
         );
       case 'failed':
+        if (tile) {
+          return _tileWidget(
+            context,
+            icon: Icon(
+              Symbols.error_rounded,
+              size: 20,
+              color: context.colors.danger,
+            ),
+            text: 'Retry',
+            danger: true,
+            tooltip: downloadStatus(row, null),
+            onPressed: () => unawaited(_add(context, downloads)),
+          );
+        }
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -143,6 +203,15 @@ class DownloadButton extends ConsumerWidget {
           ],
         );
       case 'paused':
+        if (tile) {
+          return _tileWidget(
+            context,
+            icon: _ring(context, null, Symbols.play_arrow_rounded),
+            text: 'Paused',
+            tooltip: 'Resume download',
+            onPressed: () => unawaited(downloads.resume(itemId)),
+          );
+        }
         return _button(
           icon: _ring(context, null, Symbols.play_arrow_rounded),
           text: 'Resume download',
@@ -151,17 +220,99 @@ class DownloadButton extends ConsumerWidget {
     }
     return ValueListenableBuilder(
       valueListenable: downloads.active,
-      builder: (context, active, _) => _button(
-        icon: _ring(
-          context,
-          active?.itemId == itemId ? active!.fraction : 0,
-          Symbols.pause_rounded,
+      builder: (context, active, _) {
+        final fraction = active?.itemId == itemId ? active!.fraction : 0.0;
+        if (tile) {
+          return _tileWidget(
+            context,
+            icon: _ring(context, fraction, Symbols.pause_rounded),
+            text: '${(fraction * 100).round()}%',
+            tooltip: 'Pause download (${downloadStatus(row, active)})',
+            active: true,
+            onPressed: () => unawaited(downloads.pause(itemId)),
+          );
+        }
+        return _button(
+          icon: _ring(context, fraction, Symbols.pause_rounded),
+          text: 'Pause download',
+          note: downloadStatus(row, active),
+          onPressed: () => unawaited(downloads.pause(itemId)),
+        );
+      },
+    );
+  }
+
+  Widget _tileBody(
+    BuildContext context, {
+    required Widget icon,
+    required String text,
+    bool active = false,
+    bool danger = false,
+  }) {
+    final color = danger
+        ? context.colors.danger
+        : active
+        ? context.colors.accent
+        : context.colors.text;
+    return Container(
+      width: double.infinity,
+      height: 62,
+      padding: const EdgeInsets.symmetric(horizontal: Space.s1),
+      decoration: BoxDecoration(
+        color: active
+            ? context.colors.accent.withValues(alpha: 0.14)
+            : context.colors.fill,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: active
+              ? context.colors.accent.withValues(alpha: 0.35)
+              : context.colors.separator,
         ),
-        text: 'Pause download',
-        note: downloadStatus(row, active),
-        onPressed: () => unawaited(downloads.pause(itemId)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          icon,
+          const SizedBox(height: 4),
+          Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.type.caption.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _tileWidget(
+    BuildContext context, {
+    required Widget icon,
+    required String text,
+    required VoidCallback? onPressed,
+    bool active = false,
+    bool danger = false,
+    String? tooltip,
+  }) {
+    final body = _tileBody(
+      context,
+      icon: icon,
+      text: text,
+      active: active,
+      danger: danger,
+    );
+    final child = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onPressed,
+        child: body,
+      ),
+    );
+    return tooltip == null ? child : Tooltip(message: tooltip, child: child);
   }
 
   Widget _button({
