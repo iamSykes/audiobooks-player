@@ -55,6 +55,15 @@ Future<void> showBookContextMenu(
           title: Text('Open book page'),
         ),
       ),
+      const PopupMenuItem(
+        value: 'queue',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Symbols.queue_music_rounded),
+          title: Text('Add to Play Next queue'),
+        ),
+      ),
       PopupMenuItem(
         value: 'planned',
         child: ListTile(
@@ -100,6 +109,15 @@ Future<void> showBookContextMenu(
       unawaited(session.player.open(book.id));
     case 'open':
       openBook(context, book.id);
+    case 'queue':
+      await session.player.addToQueue(book.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(content: Text('Added "${book.title}" to Play Next.')),
+          );
+      }
     case 'planned':
       final item = await (session.db.select(
         session.db.item,

@@ -22,9 +22,14 @@ class ExoEngine implements AudioEngine {
   static const _interval = Duration(milliseconds: 200);
   static const _loadLimit = Duration(seconds: 30);
 
-  final _player = AudioPlayer(
+  final _loudness = AndroidLoudnessEnhancer();
+  final _equalizer = AndroidEqualizer();
+  late final _player = AudioPlayer(
     handleInterruptions: false,
     useProxyForRequestHeaders: false,
+    audioPipeline: AudioPipeline(
+      androidAudioEffects: [_loudness, _equalizer],
+    ),
   );
   late final StreamSubscription<PlayerException> _errors;
   final _events = StreamController<EngineEvent>.broadcast();
@@ -66,6 +71,8 @@ class ExoEngine implements AudioEngine {
             initialPosition: _time(offset),
           )
           .timeout(_loadLimit);
+      await _applyVoiceBoost();
+      await _applyEq();
     } on PlayerInterruptedException catch (_) {
       return; // Something newer took over.
     } on Exception catch (_) {
@@ -145,15 +152,26 @@ class ExoEngine implements AudioEngine {
 
   @override
   Future<void> setVolume(double volume) =>
-      _player.setVolume((volume * (_voiceBoost ? 1.25 : 1.0)).clamp(0.0, 1.5));
+      _player.setVolume(volume.clamp(0.0, 1.0));
 
   bool _voiceBoost = false;
   bool _skipSilence = false;
+  EqPreset _eqPreset = EqPreset.flat;
+  bool _monoAudio = false;
 
   @override
   Future<void> setVoiceBoost(bool enabled) async {
     _voiceBoost = enabled;
-    await _player.setVolume(enabled ? 1.25 : 1.0);
+    await _applyVoiceBoost();
+  }
+
+  Future<void> _applyVoiceBoost() async {
+    try {
+      await _loudness.setEnabled(_voiceBoost);
+      await _loudness.setTargetGain(_voiceBoost ? 4.5 : 0.0);
+    } catch (_) {
+      // Some older Android devices/emulators refuse LoudnessEnhancer.
+    }
   }
 
   @override
@@ -162,28 +180,67 @@ class ExoEngine implements AudioEngine {
     await _player.setSkipSilenceEnabled(_skipSilence);
   }
 
-  EqPreset _eqPreset = EqPreset.flat;
-  bool _monoAudio = false;
-
   @override
   Future<void> setEqPreset(EqPreset preset) async {
     _eqPreset = preset;
-    // Gain compensation for narration clarity while avoiding distortion.
-    final boost = switch (_eqPreset) {
-      EqPreset.narration => 1.15,
-      EqPreset.bassReduce => 1.0,
-      EqPreset.bright => 1.08,
-      EqPreset.warm => 1.05,
-      EqPreset.flat => 1.0,
-    };
-    await _player.setVolume(((_voiceBoost ? 1.25 : 1.0) * boost).clamp(0.0, 1.5));
+    await _applyEq();
+  }
+
+  Future<void> _applyEq() async {
+    try {
+      await _equalizer.setEnabled(_eqPreset != EqPreset.flat);
+      final params = await _equalizer.parameters.timeout(
+        const Duration(seconds: 2),
+      );
+      double gainFor(double hz) => switch (_eqPreset) {
+        EqPreset.flat => 0.0,
+        EqPreset.narration =>
+          hz <= 150
+              ? -4.0
+              : hz <= 500
+              ? -1.0
+              : hz <= 2000
+              ? 3.0
+              : hz <= 6000
+              ? 3.5
+              : -1.0,
+        EqPreset.bassReduce =>
+          hz <= 150
+              ? -6.0
+              : hz <= 400
+              ? -2.5
+              : 0.0,
+        EqPreset.bright =>
+          hz <= 200
+              ? -1.0
+              : hz >= 2000
+              ? 4.0
+              : 1.0,
+        EqPreset.warm =>
+          hz <= 250
+              ? 3.5
+              : hz >= 4000
+              ? -2.5
+              : 0.5,
+      };
+      for (final band in params.bands) {
+        final db = gainFor(band.centerFrequency)
+            .clamp(params.minDecibels, params.maxDecibels);
+        await band.setGain(db);
+      }
+    } catch (_) {
+      // Equalizer may be unavailable on emulators or while idle.
+    }
   }
 
   @override
   Future<void> setMonoAudio(bool enabled) async {
     _monoAudio = enabled;
+    // just_audio's ExoPlayer pipeline does not expose a Dart AudioProcessor
+    // for channel downmixing. Mono audio works natively on Windows (mpv) and
+    // follows Android's Settings > Accessibility > Audio adjustment > Mono.
     if (_monoAudio) {
-      // Flag retained for future Android AudioProcessor mono downmix pipeline.
+      // Flag retained so UI preference persists across devices.
     }
   }
 

@@ -12,9 +12,9 @@ import '../player/mini_player.dart';
 import 'library_queries.dart';
 import 'library_screen.dart';
 
-enum Relation { series, author }
+enum Relation { series, author, narrator }
 
-/// The books of a series or an author. Names are unique within a library.
+/// The books of a series, an author, or a narrator. Names are unique within a library.
 typedef Related = ({Relation by, String libraryId, String name});
 
 @immutable
@@ -41,32 +41,39 @@ double _number(String sequence) => double.parse(
 );
 
 extension RelatedQueries on LibraryQueries {
-  /// The authors or series of a book. The exact names come with the book's
-  /// details; until then they are read from the text that lists show.
+  /// The authors, series, or narrators of a book.
   Stream<List<String>> namesFor(ItemRow item, Relation by) =>
-      live({db.item, db.itemAuthor, db.itemSeries}, () async {
+      live({db.item, db.itemAuthor, db.itemSeries, db.itemFacet}, () async {
         final rows = await db
             .customSelect(
-              by == Relation.author
-                  ? 'SELECT a.name FROM item_author x JOIN author a '
-                        'ON a.id = x.author_id WHERE x.item_id = ? '
-                        'ORDER BY x.position'
-                  : 'SELECT s.name FROM item_series x JOIN series s '
-                        'ON s.id = x.series_id WHERE x.item_id = ? '
-                        'ORDER BY s.name',
+              switch (by) {
+                Relation.author =>
+                  'SELECT a.name FROM item_author x JOIN author a '
+                      'ON a.id = x.author_id WHERE x.item_id = ? '
+                      'ORDER BY x.position',
+                Relation.series =>
+                  'SELECT s.name FROM item_series x JOIN series s '
+                      'ON s.id = x.series_id WHERE x.item_id = ? '
+                      'ORDER BY s.name',
+                Relation.narrator =>
+                  "SELECT value AS name FROM item_facet "
+                      "WHERE item_id = ? AND kind = 'narrator' ORDER BY value",
+              },
               variables: [Variable(item.id)],
             )
             .get();
         if (rows.isNotEmpty) return [for (final r in rows) r.read('name')];
-        final text = by == Relation.author
-            ? item.authorDisplay
-            : item.seriesDisplay;
+        final text = switch (by) {
+          Relation.author => item.authorDisplay,
+          Relation.series => item.seriesDisplay,
+          Relation.narrator => item.narratorDisplay,
+        };
         return [
           for (final part in (text ?? '').split(', '))
             if (part.trim().isNotEmpty)
-              by == Relation.author
-                  ? part.trim()
-                  : part.replaceFirst(RegExp(r' #[^#]*$'), '').trim(),
+              by == Relation.series
+                  ? part.replaceFirst(RegExp(r' #[^#]*$'), '').trim()
+                  : part.trim(),
         ];
       });
 
@@ -76,12 +83,16 @@ extension RelatedQueries on LibraryQueries {
       unicode: true,
     ).allMatches(r.name).map((m) => m[0]).join(' ');
     if (words.isEmpty) return Stream.value(const []);
-    final column = r.by == Relation.author ? 'authors' : 'series';
+    final column = switch (r.by) {
+      Relation.author => 'authors',
+      Relation.series => 'series',
+      Relation.narrator => 'narrators',
+    };
     return live({db.item, db.progress, db.download}, () async {
       final rows = await db
           .customSelect(
             '${LibraryQueries.bookColumns}, i.series_display, '
-            'i.published_year, i.title_sort FROM item i '
+            'i.narrator_display, i.published_year, i.title_sort FROM item i '
             'LEFT JOIN progress p ON p.item_id = i.id '
             'WHERE i.pk IN (SELECT rowid FROM item_fts WHERE item_fts MATCH ?) '
             'AND i.library_id = ? AND i.removed_at IS NULL '
@@ -99,6 +110,21 @@ extension RelatedQueries on LibraryQueries {
               RelatedBook(
                 bookFrom(row),
                 row.read<String?>('series_display') ??
+                    row.read<int?>('published_year')?.toString() ??
+                    '',
+              ),
+        ];
+      }
+      if (r.by == Relation.narrator) {
+        final name = r.name.toLowerCase();
+        return [
+          for (final row in rows)
+            if (', ${row.read<String?>('narrator_display')}, '
+                .toLowerCase()
+                .contains(', $name, '))
+              RelatedBook(
+                bookFrom(row),
+                row.read<String?>('author_display') ??
                     row.read<int?>('published_year')?.toString() ??
                     '',
               ),
@@ -260,6 +286,50 @@ class SeriesLinks extends ConsumerWidget {
   }
 }
 
+/// The narrators of a book. Each one opens all books they narrated.
+class NarratorLinks extends ConsumerWidget {
+  const NarratorLinks(this.item, {super.key});
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final quiet = context.type.callout.copyWith(
+      color: context.colors.textSecondary,
+    );
+    final names =
+        ref.watch(namesProvider((item: item, by: Relation.narrator))).value ??
+        const [];
+    if (names.isEmpty) {
+      return Text('Read by ${item.narratorDisplay}', style: quiet);
+    }
+    return Wrap(
+      spacing: Space.s2,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('Read by', style: quiet),
+        for (final name in names)
+          Tooltip(
+            message: 'All books narrated by $name',
+            excludeFromSemantics: true,
+            child: Pressable(
+              label: 'All books narrated by $name',
+              onPressed: () => openRelated(context, (
+                by: Relation.narrator,
+                libraryId: item.libraryId,
+                name: name,
+              )),
+              child: Text(
+                name,
+                style: quiet.copyWith(color: context.colors.accent),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// One series on a book's page. Nothing if this is its only book.
 class SeriesSection extends ConsumerWidget {
   const SeriesSection(this.item, this.name, {super.key});
@@ -277,6 +347,7 @@ class SeriesSection extends ConsumerWidget {
     if (books.length < 2) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
+    final finishedCount = books.where((b) => b.book.finished).length;
     // In a long series, begin with the book before this one.
     final here = books.indexWhere((b) => b.book.id == item.id);
     final from = books.length <= 10
@@ -288,19 +359,33 @@ class SeriesSection extends ConsumerWidget {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: Space.s8, bottom: Space.s4),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: Space.s4,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Semantics(
-                  header: true,
-                  child: Text(name, style: context.type.title2),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: Space.s4,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(name, style: context.type.title2),
+                    ),
+                    TextButton(
+                      onPressed: () => openRelated(context, related),
+                      child: Text('All ${books.length} books'),
+                    ),
+                  ],
                 ),
-                TextButton(
-                  onPressed: () => openRelated(context, related),
-                  child: Text('All ${books.length} books'),
+                const SizedBox(height: Space.s1),
+                Text(
+                  '$finishedCount of ${books.length} finished',
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
                 ),
+                const SizedBox(height: Space.s1),
+                ThinProgress(finishedCount / books.length),
               ],
             ),
           ),
@@ -334,7 +419,7 @@ Widget _grid(
   },
 );
 
-/// All books of a series or an author.
+/// All books of a series, an author, or a narrator.
 class RelatedScreen extends ConsumerWidget {
   const RelatedScreen(this.related, {super.key});
   final Related related;
@@ -343,6 +428,12 @@ class RelatedScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final loaded = ref.watch(relatedProvider(related));
     final books = loaded.value ?? const [];
+    final finishedCount = books.where((b) => b.book.finished).length;
+    final kindLabel = switch (related.by) {
+      Relation.series => 'Series',
+      Relation.author => 'Author',
+      Relation.narrator => 'Narrator',
+    };
     final side = EdgeInsets.symmetric(
       horizontal: MediaQuery.sizeOf(context).width < 600 ? Space.s5 : 28,
     );
@@ -371,15 +462,29 @@ class RelatedScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(related.name, style: context.type.title1),
-                    if (books.isNotEmpty)
+                    if (books.isNotEmpty) ...[
                       Text(
-                        '${related.by == Relation.series ? 'Series' : 'Author'}'
-                        ' · ${books.length} '
+                        '$kindLabel · ${books.length} '
                         '${books.length == 1 ? 'book' : 'books'}',
                         style: context.type.callout.copyWith(
                           color: context.colors.textSecondary,
                         ),
                       ),
+                      if (related.by == Relation.series) ...[
+                        const SizedBox(height: Space.s2),
+                        Text(
+                          '$finishedCount of ${books.length} finished',
+                          style: context.type.caption.copyWith(
+                            color: context.colors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: Space.s1),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: ThinProgress(finishedCount / books.length),
+                        ),
+                      ],
+                    ],
                   ],
                 ),
               ),

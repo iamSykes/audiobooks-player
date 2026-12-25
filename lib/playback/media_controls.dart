@@ -34,12 +34,18 @@ class MediaControls {
         await _player.play();
       case 'pause':
         await _player.pause();
-      // Losing the place in a chapter by accident is worse than having to
-      // press twice, so these skip instead of changing the chapter.
       case 'next':
-        await _player.skip(30);
+        if (_player.mediaButtonMode == MediaButtonMode.chapters) {
+          await _player.nextChapter();
+        } else {
+          await _player.skip(_player.skipForwardSeconds.toDouble());
+        }
       case 'previous':
-        await _player.skip(-15);
+        if (_player.mediaButtonMode == MediaButtonMode.chapters) {
+          await _player.previousChapter();
+        } else {
+          await _player.skip(-_player.skipBackSeconds.toDouble());
+        }
       case 'seek':
         final book = _player.book;
         if (book == null) return;

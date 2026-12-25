@@ -231,7 +231,12 @@ class DownloadManager {
 
   /// Deletes books finished since they were downloaded, once the server knows
   /// that they are. [except] is still in use.
-  Future<void> deleteFinished({String? except}) async {
+  Future<void> deleteFinished({String? except, int olderThanDays = 0}) async {
+    final cutoff = olderThanDays <= 0
+        ? DateTime.now().millisecondsSinceEpoch
+        : DateTime.now()
+              .subtract(Duration(days: olderThanDays))
+              .millisecondsSinceEpoch;
     final rows = await db
         .customSelect(
           'SELECT d.item_id FROM download d '
@@ -239,14 +244,37 @@ class DownloadManager {
           "WHERE d.status = 'complete' AND d.keep = 0 "
           'AND p.is_finished = 1 AND p.dirty = 0 '
           'AND p.finished_at > d.completed_at '
+          'AND p.finished_at <= ? '
           'AND NOT EXISTS (SELECT 1 FROM listening_session s '
           'WHERE s.item_id = d.item_id '
           'AND (s.synced_at IS NULL OR s.synced_at < s.updated_at))',
+          variables: [Variable(cutoff)],
         )
         .get();
     for (final r in rows) {
       final id = r.read<String>('item_id');
       if (id != except && !_disposed) await remove(id);
+    }
+  }
+
+  /// Removes oldest non-pinned completed downloads until total size is within
+  /// [maxBytes]. Skips [except] (the currently loaded book).
+  Future<void> enforceSizeCap(int maxBytes, {String? except}) async {
+    if (maxBytes <= 0) return;
+    final rows = await db
+        .customSelect(
+          'SELECT item_id, total_bytes, keep, completed_at FROM download '
+          "WHERE status = 'complete' ORDER BY completed_at ASC",
+        )
+        .get();
+    var total = rows.fold<int>(0, (s, r) => s + r.read<int>('total_bytes'));
+    for (final r in rows) {
+      if (total <= maxBytes || _disposed) break;
+      final id = r.read<String>('item_id');
+      final keep = r.read<bool>('keep');
+      if (keep || id == except) continue;
+      total -= r.read<int>('total_bytes');
+      await remove(id);
     }
   }
 

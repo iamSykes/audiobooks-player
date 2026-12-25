@@ -1,9 +1,15 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
+import '../../core/api/abs_client.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/db/database.dart';
 import '../../core/html_text.dart';
@@ -17,6 +23,17 @@ import 'cover.dart';
 import 'library_queries.dart';
 import 'related_books.dart';
 import '../profile/profile_queries.dart';
+
+final _companionFilesProvider = FutureProvider.autoDispose
+    .family<List<CompanionFile>, String>((ref, id) async {
+      final session = ref.watch(sessionProvider);
+      if (session == null) return const [];
+      try {
+        return await session.client.companionFiles(id);
+      } catch (_) {
+        return const [];
+      }
+    }, retry: (_, _) => null);
 
 final _itemProvider = StreamProvider.autoDispose.family<ItemRow?, String>(
   (ref, id) => ref.watch(queriesProvider)?.item(id) ?? const Stream.empty(),
@@ -223,7 +240,7 @@ class _About extends ConsumerWidget {
           AuthorLinks(item, key: ValueKey(item.id)),
         const SizedBox(height: Space.s1),
         if (item.narratorDisplay != null)
-          Text('Read by ${item.narratorDisplay}', style: quiet),
+          NarratorLinks(item, key: ValueKey('${item.id} narrator')),
         if (item.seriesDisplay != null)
           SeriesLinks(item, key: ValueKey('${item.id} series')),
         Text(
@@ -249,7 +266,12 @@ class _About extends ConsumerWidget {
           ThinProgress(percent),
           const SizedBox(height: Space.s1),
           Text(
-            '${formatDuration(item.durationS - p!.positionS)} left',
+            player != null && player.book?.item.id == item.id
+                ? formatDurationLeft(
+                    item.durationS - p!.positionS,
+                    player.speed,
+                  )
+                : '${formatDuration(item.durationS - p!.positionS)} left',
             style: context.type.caption.copyWith(
               color: context.colors.textSecondary,
             ),
@@ -259,6 +281,7 @@ class _About extends ConsumerWidget {
           const SizedBox(height: Space.s5),
           _Actions(item, progress, player),
         ],
+        _CompanionFilesSection(item.id),
         if (item.description != null) ...[
           const SizedBox(height: Space.s5),
           SelectableText(
@@ -267,6 +290,88 @@ class _About extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _CompanionFilesSection extends ConsumerStatefulWidget {
+  const _CompanionFilesSection(this.itemId);
+  final String itemId;
+
+  @override
+  ConsumerState<_CompanionFilesSection> createState() =>
+      _CompanionFilesSectionState();
+}
+
+class _CompanionFilesSectionState
+    extends ConsumerState<_CompanionFilesSection> {
+  String? _opening;
+
+  Future<void> _open(CompanionFile file) async {
+    final session = ref.read(sessionProvider);
+    if (session == null) return;
+    setState(() => _opening = file.ino);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final base = await getTemporaryDirectory();
+      final safeName = file.filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final dest = File(
+        p.join(base.path, 'companions', widget.itemId, safeName),
+      );
+      if (!await dest.exists()) {
+        await session.client.downloadFileTo(widget.itemId, file.ino, dest);
+      }
+      if (Platform.isWindows) {
+        await Process.run('cmd', ['/c', 'start', '', dest.path]);
+      } else if (Platform.isAndroid) {
+        await const MethodChannel(
+          'audiobooks/open',
+        ).invokeMethod<void>('file', {'path': dest.path});
+      } else {
+        await Process.run('xdg-open', [dest.path]);
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(content: Text('Could not open ${file.filename}: $e')),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final files =
+        ref.watch(_companionFilesProvider(widget.itemId)).value ?? const [];
+    if (files.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.s4),
+      child: Wrap(
+        spacing: Space.s2,
+        runSpacing: Space.s2,
+        children: [
+          for (final f in files)
+            OutlinedButton.icon(
+              onPressed: _opening == f.ino ? null : () => unawaited(_open(f)),
+              icon: _opening == f.ino
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Symbols.picture_as_pdf_rounded, size: 18),
+              label: Text(
+                f.sizeBytes > 0
+                    ? '${f.filename} (${formatBytes(f.sizeBytes)})'
+                    : f.filename,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -285,6 +390,7 @@ class _Actions extends StatelessWidget {
       final playing = here && player.playing;
       final finished = progress?.isFinished ?? false;
       final started = !finished && (progress?.positionS ?? 0) > 0;
+      final queued = player.playNextQueue.contains(item.id);
       return Wrap(
         spacing: Space.s2,
         runSpacing: Space.s2,
@@ -305,6 +411,20 @@ class _Actions extends StatelessWidget {
                   ? 'Play again'
                   : 'Play',
             ),
+          ),
+          TextButton.icon(
+            onPressed: () => unawaited(
+              queued
+                  ? player.removeFromQueue(item.id)
+                  : player.addToQueue(item.id),
+            ),
+            icon: Icon(
+              queued
+                  ? Symbols.playlist_add_check_rounded
+                  : Symbols.queue_music_rounded,
+              size: 20,
+            ),
+            label: Text(queued ? 'In queue' : 'Play next'),
           ),
           TextButton(
             onPressed: () => player.setFinished(item.id, finished: !finished),

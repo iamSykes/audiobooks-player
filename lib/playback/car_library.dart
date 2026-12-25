@@ -38,8 +38,8 @@ class CarLibrary {
   static final tabs = [
     _tab(listening, 'Currently listening', 'ic_playing', _asList),
     _tab(downloaded, 'Downloaded', 'ic_downloaded', _asGrid),
-    _tab(planned, 'Planned to listen', 'ic_playing', _asList),
-    _tab(recent, 'Recently added', 'ic_downloaded', _asGrid),
+    _tab(planned, 'Planned to listen', 'ic_planned', _asList),
+    _tab(recent, 'Recently added', 'ic_recent', _asGrid),
   ];
 
   static MediaItem _tab(String id, String title, String icon, int style) =>

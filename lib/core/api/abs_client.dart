@@ -121,6 +121,20 @@ class StreamTrack {
   final bool hls;
 }
 
+class CompanionFile {
+  const CompanionFile({
+    required this.ino,
+    required this.filename,
+    required this.sizeBytes,
+    required this.fileType,
+  });
+
+  final String ino;
+  final String filename;
+  final int sizeBytes;
+  final String fileType;
+}
+
 /// Talks to one server as one user, renewing the access token when it expires.
 class AbsClient {
   AbsClient({
@@ -184,6 +198,39 @@ class AbsClient {
       ),
     )['libraryItems'],
   );
+
+  /// Fetches full item JSON for reading accompanying PDFs / ebook supplements.
+  Future<Json> itemRaw(String itemId) async =>
+      _map(await _send('GET', '/api/items/${_id(itemId)}'));
+
+  /// Lists accompanying PDFs, ebooks, and supplementary files on an item.
+  Future<List<CompanionFile>> companionFiles(String itemId) async {
+    final data = await itemRaw(itemId);
+    final files = _list(data['libraryFiles'] ?? const []);
+    final out = <CompanionFile>[];
+    for (final f in files) {
+      final type = '${f['fileType'] ?? ''}'.toLowerCase();
+      final meta = f['metadata'] is Json ? f['metadata'] as Json : const {};
+      final ext = '${meta['ext'] ?? ''}'.toLowerCase();
+      final name = '${meta['filename'] ?? ''}'.trim();
+      final ino = '${f['ino'] ?? ''}'.trim();
+      final isCompanion =
+          type == 'ebook' ||
+          type == 'pdf' ||
+          const ['.pdf', '.epub', '.mobi', '.azw3', '.txt', '.md'].contains(ext);
+      if (isCompanion && ino.isNotEmpty && name.isNotEmpty) {
+        out.add(
+          CompanionFile(
+            ino: ino,
+            filename: name,
+            sizeBytes: (meta['size'] as num?)?.toInt() ?? 0,
+            fileType: type.isEmpty ? ext.replaceFirst('.', '') : type,
+          ),
+        );
+      }
+    }
+    return out;
+  }
 
   Future<List<Json>> collections(String libraryId) =>
       _results('/api/libraries/${Uri.encodeComponent(libraryId)}/collections');
@@ -378,6 +425,19 @@ class AbsClient {
       throw toApiException(e);
     }
   });
+
+  /// Downloads a companion file (PDF/ebook/text) directly to [dest].
+  Future<void> downloadFileTo(String itemId, String ino, File dest) async {
+    final body = await file(itemId, ino);
+    await dest.parent.create(recursive: true);
+    final sink = dest.openWrite();
+    try {
+      await body.stream.forEach(sink.add);
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  }
 
   static String _id(String id) => Uri.encodeComponent(id);
 

@@ -227,12 +227,13 @@ class _SpeedDialog extends StatelessWidget {
             Wrap(
               spacing: Space.s2,
               runSpacing: Space.s2,
+              alignment: WrapAlignment.center,
               children: [
-                for (final s in const [0.75, 1.0, 1.25, 1.5, 2.0])
+                for (final s in player.speedPresets)
                   IntrinsicWidth(
                     child: AppChip(
                       label: formatSpeed(s),
-                      selected: player.speed == s,
+                      selected: (player.speed - s).abs() < 0.01,
                       onPressed: () => _set(s),
                     ),
                   ),
@@ -293,14 +294,30 @@ class _SpeedDialog extends StatelessWidget {
                   ),
               ],
             ),
-            if (player.hasCustomSpeed)
-              Padding(
-                padding: const EdgeInsets.only(top: Space.s3),
-                child: TextButton(
-                  onPressed: () => unawaited(player.resetBookSpeed()),
-                  child: const Text('Use default speed for this book'),
-                ),
+            Padding(
+              padding: const EdgeInsets.only(top: Space.s3),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: Space.s2,
+                children: [
+                  if (player.hasCustomSpeed)
+                    TextButton(
+                      onPressed: () => unawaited(player.resetBookSpeed()),
+                      child: Text(
+                        'Use default (${formatSpeed(player.defaultSpeed)})',
+                      ),
+                    ),
+                  TextButton(
+                    onPressed: () => unawaited(
+                      player.setSpeed(player.speed, saveAsDefault: true),
+                    ),
+                    child: Text(
+                      'Set ${formatSpeed(player.speed)} as default',
+                    ),
+                  ),
+                ],
               ),
+            ),
           ],
         ),
       ),
@@ -329,9 +346,45 @@ class SleepButton extends StatefulWidget {
 }
 
 class _SleepButtonState extends State<SleepButton> {
+  Future<void> _customMinutes() async {
+    final controller = TextEditingController(text: '20');
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Custom sleep timer'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Minutes (1–360)'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final n = int.tryParse(controller.text.trim());
+              Navigator.of(context).pop(n?.clamp(1, 360));
+            },
+            child: const Text('Start'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (minutes != null) {
+      widget.player.setSleep(
+        SleepTimer.after(DateTime.now().add(Duration(minutes: minutes))),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = widget.player;
+    final lastChapter = math.max(0, (player.book?.chapters.length ?? 1) - 1);
     return PopupMenuButton<Object>(
       tooltip: 'Sleep timer',
       color: context.colors.raised,
@@ -339,14 +392,40 @@ class _SleepButtonState extends State<SleepButton> {
         final int minutes => player.setSleep(
           SleepTimer.after(DateTime.now().add(Duration(minutes: minutes))),
         ),
+        'custom' => unawaited(_customMinutes()),
         'extend15' => player.extendSleep(const Duration(minutes: 15)),
-        'chapter' => player.setSleep(SleepTimer.chapter(player.chapter)),
+        'chapter1' => player.setSleep(SleepTimer.chapter(player.chapter)),
+        'chapter2' => player.setSleep(
+          SleepTimer.chapter(math.min(lastChapter, player.chapter + 1)),
+        ),
+        'chapter3' => player.setSleep(
+          SleepTimer.chapter(math.min(lastChapter, player.chapter + 2)),
+        ),
+        'chime' => unawaited(player.setSleepChime(!player.sleepChime)),
         _ => player.setSleep(null),
       },
       itemBuilder: (_) => [
         for (final m in const [5, 15, 30, 45, 60])
           PopupMenuItem(value: m, child: Text('$m minutes')),
-        const PopupMenuItem(value: 'chapter', child: Text('End of chapter')),
+        const PopupMenuItem(value: 'custom', child: Text('Custom minutes…')),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: 'chapter1', child: Text('End of chapter')),
+        if (player.chapter + 1 <= lastChapter)
+          const PopupMenuItem(
+            value: 'chapter2',
+            child: Text('End of next 2 chapters'),
+          ),
+        if (player.chapter + 2 <= lastChapter)
+          const PopupMenuItem(
+            value: 'chapter3',
+            child: Text('End of next 3 chapters'),
+          ),
+        const PopupMenuDivider(),
+        CheckedPopupMenuItem(
+          value: 'chime',
+          checked: player.sleepChime,
+          child: const Text('Chime before stopping'),
+        ),
         if (player.sleep != null) ...[
           const PopupMenuDivider(),
           const PopupMenuItem(
@@ -409,7 +488,9 @@ class BookmarkButton extends StatelessWidget {
               action: SnackBarAction(
                 label: 'Add note',
                 onPressed: () {
-                  if (context.mounted) unawaited(_showNoteDialog(context));
+                  if (context.mounted) {
+                    unawaited(_showNoteDialog(context, existingTime: time));
+                  }
                 },
               ),
               duration: const Duration(seconds: 5),
@@ -419,12 +500,19 @@ class BookmarkButton extends StatelessWidget {
     ),
   );
 
-  Future<void> _showNoteDialog(BuildContext context) async {
+  Future<void> _showNoteDialog(
+    BuildContext context, {
+    int? existingTime,
+  }) async {
     final controller = TextEditingController();
     final choice = await showDialog<(String, int?)>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Bookmark note or clip'),
+        title: Text(
+          existingTime == null
+              ? 'Bookmark note or clip'
+              : 'Edit bookmark at ${formatClock(existingTime.toDouble())}',
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,6 +520,7 @@ class BookmarkButton extends StatelessWidget {
             TextField(
               controller: controller,
               maxLines: 3,
+              autofocus: true,
               decoration: const InputDecoration(
                 labelText: 'Quote or note (optional)',
                 hintText: 'Save a thought for this timestamp…',
@@ -444,10 +533,11 @@ class BookmarkButton extends StatelessWidget {
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop((controller.text, 30)),
-            child: const Text('Save 30s clip'),
-          ),
+          if (existingTime == null)
+            TextButton(
+              onPressed: () => Navigator.of(context).pop((controller.text, 30)),
+              child: const Text('Save 30s clip'),
+            ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop((controller.text, null)),
             child: const Text('Save'),
@@ -458,7 +548,11 @@ class BookmarkButton extends StatelessWidget {
     controller.dispose();
     if (choice == null) return;
     final (note, snippet) = choice;
-    await player.addBookmark(note: note, snippetSeconds: snippet);
+    if (existingTime != null) {
+      await player.updateBookmark(existingTime, note);
+    } else {
+      await player.addBookmark(note: note, snippetSeconds: snippet);
+    }
   }
 }
 
@@ -518,6 +612,8 @@ class ChapterScrubber extends StatefulWidget {
 class _ChapterScrubberState extends State<ChapterScrubber> {
   double? _dragging;
   int _chapter = 0;
+  // 0 = book left, 1 = chapter left, 2 = elapsed in book.
+  int _displayMode = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -529,11 +625,14 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
         final index = _dragging == null ? player.chapter : _chapter;
         final chapter = book.chapters[index];
         final length = math.max(0.1, chapter.endS - chapter.startS);
-        final at = ((_dragging ?? position) - chapter.startS).clamp(
-          0.0,
-          length,
-        );
+        final pos = _dragging ?? position;
+        final at = (pos - chapter.startS).clamp(0.0, length);
         void step(double seconds) => unawaited(player.skip(seconds));
+        final centerLabel = switch (_displayMode) {
+          1 => '${formatDurationLeft(length - at, player.speed)} in ch.',
+          2 => '${formatDuration(pos)} of ${formatDuration(book.duration)}',
+          _ => '${formatDurationLeft(book.duration - pos, player.speed)} in book',
+        };
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -541,10 +640,14 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
               slider: true,
               label: 'Chapter ${index + 1}',
               value: '${formatDuration(at)} of ${formatDuration(length)}',
-              increasedValue: formatDuration(math.min(at + 15, length)),
-              decreasedValue: formatDuration(math.max(at - 15, 0)),
-              onIncrease: () => step(15),
-              onDecrease: () => step(-15),
+              increasedValue: formatDuration(
+                math.min(at + player.skipForwardSeconds, length),
+              ),
+              decreasedValue: formatDuration(
+                math.max(at - player.skipBackSeconds, 0),
+              ),
+              onIncrease: () => step(player.skipForwardSeconds.toDouble()),
+              onDecrease: () => step(-player.skipBackSeconds.toDouble()),
               child: LayoutBuilder(
                 builder: (context, box) {
                   final width = box.maxWidth;
@@ -642,11 +745,13 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                 children: [
                   Text(formatClock(at)),
                   Expanded(
-                    child: Text(
-                      '${formatDuration((book.duration - (_dragging ?? position)) / player.speed)}'
-                      ' left in book'
-                      '${player.speed == 1 ? '' : ' at ${formatSpeed(player.speed)}'}',
-                      textAlign: TextAlign.center,
+                    child: GestureDetector(
+                      onTap: () =>
+                          setState(() => _displayMode = (_displayMode + 1) % 3),
+                      child: Tooltip(
+                        message: 'Tap to switch time display',
+                        child: Text(centerLabel, textAlign: TextAlign.center),
+                      ),
                     ),
                   ),
                   Text('-${formatClock(length - at)}'),

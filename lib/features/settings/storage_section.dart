@@ -18,6 +18,24 @@ final _deleteFinishedProvider = StreamProvider.autoDispose<bool>(
       const Stream.empty(),
 );
 
+final _deleteDaysProvider = StreamProvider.autoDispose<int>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(Session.deleteFinishedDaysKey)
+          .map((v) => int.tryParse(v ?? '') ?? 0) ??
+      const Stream.empty(),
+);
+
+final _maxStorageProvider = StreamProvider.autoDispose<int>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(Session.maxStorageGbKey)
+          .map((v) => int.tryParse(v ?? '') ?? 0) ??
+      const Stream.empty(),
+);
+
 final _autoDownloadProvider = StreamProvider.autoDispose<bool>(
   (ref) =>
       ref
@@ -78,6 +96,9 @@ class _StorageSectionState extends ConsumerState<StorageSection> {
     final quiet = context.type.callout.copyWith(
       color: context.colors.textSecondary,
     );
+    final deleteFinished = ref.watch(_deleteFinishedProvider).value ?? false;
+    final deleteDays = ref.watch(_deleteDaysProvider).value ?? 0;
+    final maxGb = ref.watch(_maxStorageProvider).value ?? 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -99,13 +120,58 @@ class _StorageSectionState extends ConsumerState<StorageSection> {
           subtitle:
               'After the server knows you finished them. Books marked '
               '"Keep after finishing" stay.',
-          value: ref.watch(_deleteFinishedProvider).value ?? false,
+          value: deleteFinished,
           onChanged: (on) => widget.session.progress.store.saveSetting(
             Session.deleteFinishedKey,
             on ? '1' : '0',
           ),
         ),
+        if (deleteFinished) ...[
+          const SizedBox(height: Space.s2),
+          Wrap(
+            spacing: Space.s2,
+            runSpacing: Space.s2,
+            children: [
+              for (final (days, label) in const [
+                (0, 'Immediately'),
+                (3, 'After 3d'),
+                (7, 'After 7d'),
+                (30, 'After 30d'),
+              ])
+                IntrinsicWidth(
+                  child: AppChip(
+                    label: label,
+                    selected: deleteDays == days,
+                    onPressed: () => widget.session.progress.store.saveSetting(
+                      Session.deleteFinishedDaysKey,
+                      '$days',
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: Space.s3),
+        Text('Max download cache', style: context.type.callout),
         const SizedBox(height: Space.s2),
+        Wrap(
+          spacing: Space.s2,
+          runSpacing: Space.s2,
+          children: [
+            for (final gb in const [0, 2, 5, 10, 25])
+              IntrinsicWidth(
+                child: AppChip(
+                  label: gb == 0 ? 'Unlimited' : '$gb GB',
+                  selected: maxGb == gb,
+                  onPressed: () => widget.session.progress.store.saveSetting(
+                    Session.maxStorageGbKey,
+                    '$gb',
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: Space.s3),
         _switchRow(
           context,
           title: 'Auto-download next planned book',

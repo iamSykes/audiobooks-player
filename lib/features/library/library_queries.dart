@@ -12,9 +12,20 @@ enum BookFilter {
   all('All'),
   inProgress('In progress'),
   notStarted('Not started'),
-  finished('Finished');
+  finished('Finished'),
+  downloaded('Downloaded');
 
   const BookFilter(this.label);
+  final String label;
+}
+
+enum LengthFilter {
+  any('Any length'),
+  short('Under 5h'),
+  medium('5–15h'),
+  long('15h+');
+
+  const LengthFilter(this.label);
   final String label;
 }
 
@@ -38,6 +49,7 @@ class LibraryView {
     this.libraryId,
     this.search = '',
     this.filter = BookFilter.all,
+    this.length = LengthFilter.any,
     this.sort = BookSort.title,
     this.genre,
   });
@@ -46,18 +58,21 @@ class LibraryView {
   final String? libraryId;
   final String search;
   final BookFilter filter;
+  final LengthFilter length;
   final BookSort sort;
   final String? genre;
 
   LibraryView copyWith({
     String? search,
     BookFilter? filter,
+    LengthFilter? length,
     BookSort? sort,
     String? Function()? genre,
   }) => LibraryView(
     libraryId: libraryId,
     search: search ?? this.search,
     filter: filter ?? this.filter,
+    length: length ?? this.length,
     sort: sort ?? this.sort,
     genre: genre == null ? this.genre : genre(),
   );
@@ -258,14 +273,46 @@ class LibraryQueries {
       BookFilter.notStarted =>
         ' AND i.pk NOT IN ${progress('p.is_finished = 1 OR p.position_s > 0')}',
       BookFilter.finished => ' AND i.pk IN ${progress('p.is_finished = 1')}',
+      BookFilter.downloaded =>
+        " AND EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id AND d.status = 'complete')",
+    });
+    sql.write(switch (view.length) {
+      LengthFilter.any => '',
+      LengthFilter.short => ' AND i.duration_s < 18000',
+      LengthFilter.medium =>
+        ' AND i.duration_s >= 18000 AND i.duration_s <= 54000',
+      LengthFilter.long => ' AND i.duration_s > 54000',
     });
     return ('$sql', args);
+  }
+
+  /// Picks a random book from Planned to Listen if non-empty, otherwise from
+  /// the currently filtered library view.
+  Future<String?> randomBookId(String libraryId, LibraryView view) async {
+    final planned = await db
+        .customSelect(
+          'SELECT p.item_id FROM planned p '
+          'JOIN item i ON i.id = p.item_id '
+          'WHERE i.library_id = ? AND i.removed_at IS NULL AND i.num_tracks > 0 '
+          'ORDER BY RANDOM() LIMIT 1',
+          variables: [Variable(libraryId)],
+        )
+        .get();
+    if (planned.isNotEmpty) return planned.first.read<String>('item_id');
+    final (from, args) = _select(libraryId, view);
+    final found = await db
+        .customSelect(
+          'SELECT i.id $from ORDER BY RANDOM() LIMIT 1',
+          variables: args,
+        )
+        .get();
+    return found.isEmpty ? null : found.first.read<String>('id');
   }
 
   Stream<int> bookCount(String libraryId, LibraryView view) {
     final (from, args) = _select(libraryId, view);
     return live(
-      {db.item, db.progress},
+      {db.item, db.progress, db.download},
       () async =>
           (await db
                   .customSelect('SELECT COUNT(*) AS n $from', variables: args)

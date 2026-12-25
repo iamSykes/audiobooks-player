@@ -107,6 +107,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
             OfflineLabel(session),
+            if (current != null)
+              IconButton(
+                tooltip: 'Pick my next listen',
+                icon: const Icon(Symbols.shuffle_rounded),
+                onPressed: () async {
+                  final picked = await session.queries.randomBookId(
+                    current.id,
+                    view,
+                  );
+                  if (picked != null && context.mounted) {
+                    openBook(context, picked);
+                  }
+                },
+              ),
             if (libraries.length > 1)
               PopupMenuButton<String>(
                 tooltip: 'Switch library',
@@ -168,6 +182,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 onPressed: () => _change((v) => v.copyWith(filter: f)),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.only(right: Space.s2),
+            child: ChoiceMenu<LengthFilter>(
+              tooltip: 'Length',
+              label: view.length.label,
+              active: view.length != LengthFilter.any,
+              value: view.length,
+              options: {for (final l in LengthFilter.values) l: l.label},
+              onSelected: (l) => _change((v) => v.copyWith(length: l)),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: Space.s2),
             child: AppChip(

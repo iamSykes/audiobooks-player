@@ -215,16 +215,20 @@ void main() {
     expect(player.playing, isTrue);
   });
 
-  test('speed is kept per book, and new books use the last one', () async {
+  test('speed is kept per book without overwriting global default', () async {
     await player.open('long');
     await player.setSpeed(1.5);
     expect(engine.speed, 1.5);
     await player.open('other');
-    expect(player.speed, 1.5);
-    await player.setSpeed(9);
-    expect(player.speed, 3);
+    expect(player.speed, 1.0);
+    await player.setSpeed(1.25, saveAsDefault: true);
+    expect(player.defaultSpeed, 1.25);
     await player.open('long');
     expect((player.speed, engine.speed), (1.5, 1.5));
+    await player.setSpeed(9);
+    expect(player.speed, 3);
+    await player.resetBookSpeed();
+    expect(player.speed, 1.25);
   });
 
   test('starts where another device stopped meanwhile', () async {

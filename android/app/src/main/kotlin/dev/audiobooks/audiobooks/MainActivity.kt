@@ -12,6 +12,9 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.WindowManager
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -83,6 +86,41 @@ class MainActivity : AudioServiceActivity() {
                     sensorManager?.unregisterListener(shakeListener)
                 }
             })
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/screen")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "keepOn") {
+                    val on = call.argument<Boolean>("enabled") ?: false
+                    runOnUiThread {
+                        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/open")
+            .setMethodCallHandler { call, result ->
+                val path = call.argument<String>("path")
+                if (call.method == "file" && path != null) {
+                    try {
+                        val file = File(path)
+                        val ext = file.extension.lowercase()
+                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+                        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mime)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("open_failed", "No app could open this file.", null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     /** Playing and downloading also work without it, only not visibly. */

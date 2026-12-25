@@ -178,14 +178,31 @@ class Session {
   }
 
   static const deleteFinishedKey = 'delete_finished';
+  static const deleteFinishedDaysKey = 'delete_finished_days';
+  static const maxStorageGbKey = 'max_storage_gb';
   static const autoDownloadNextKey = 'auto_download_next';
   static const wifiOnlyDownloadsKey = 'wifi_only_downloads';
   static const dailyGoalMinutesKey = 'daily_goal_minutes';
   static const yearlyGoalBooksKey = 'yearly_goal_books';
 
   Future<void> _deleteFinished() async {
-    if (await progress.store.setting(deleteFinishedKey) != '1') return;
-    await downloads.deleteFinished(except: player.book?.item.id);
+    if (await progress.store.setting(deleteFinishedKey) == '1') {
+      final days =
+          int.tryParse(await progress.store.setting(deleteFinishedDaysKey) ?? '') ??
+          0;
+      await downloads.deleteFinished(
+        except: player.book?.item.id,
+        olderThanDays: days,
+      );
+    }
+    final capGb =
+        int.tryParse(await progress.store.setting(maxStorageGbKey) ?? '') ?? 0;
+    if (capGb > 0) {
+      await downloads.enforceSizeCap(
+        capGb * 1024 * 1024 * 1024,
+        except: player.book?.item.id,
+      );
+    }
   }
 
   Future<void> _maybeAutoDownloadNext() async {

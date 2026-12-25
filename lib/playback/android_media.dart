@@ -180,16 +180,34 @@ class AndroidMedia extends BaseAudioHandler {
     _clear();
   }
 
-  // As on Windows: losing the place in a chapter by accident is worse than
-  // having to press twice, so these skip instead of changing the chapter.
   @override
-  Future<void> skipToNext() async => _player?.skip(30);
+  Future<void> skipToNext() async {
+    final p = _player;
+    if (p == null) return;
+    if (p.mediaButtonMode == MediaButtonMode.chapters) {
+      await p.nextChapter();
+    } else {
+      await p.skip(p.skipForwardSeconds.toDouble());
+    }
+  }
+
   @override
-  Future<void> skipToPrevious() async => _player?.skip(-15);
+  Future<void> skipToPrevious() async {
+    final p = _player;
+    if (p == null) return;
+    if (p.mediaButtonMode == MediaButtonMode.chapters) {
+      await p.previousChapter();
+    } else {
+      await p.skip(-p.skipBackSeconds.toDouble());
+    }
+  }
+
   @override
-  Future<void> fastForward() async => _player?.skip(30);
+  Future<void> fastForward() async =>
+      _player?.skip((_player?.skipForwardSeconds ?? 30).toDouble());
   @override
-  Future<void> rewind() async => _player?.skip(-15);
+  Future<void> rewind() async =>
+      _player?.skip(-(_player?.skipBackSeconds ?? 15).toDouble());
 
   @override
   Future<dynamic> customAction(

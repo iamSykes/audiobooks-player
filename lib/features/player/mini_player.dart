@@ -10,7 +10,6 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
-import '../library/library_queries.dart';
 import 'now_playing_screen.dart';
 import 'player_controls.dart';
 
@@ -126,10 +125,10 @@ class MiniPlayer extends ConsumerWidget {
                 ),
               ),
             ),
-            if (wide) SkipButton(player, -15),
+            if (wide) SkipButton(player, -player.skipBackSeconds),
             PlayButton(player, size: 44),
             if (wide) ...[
-              SkipButton(player, 30),
+              SkipButton(player, player.skipForwardSeconds),
               SpeedButton(player),
               SleepButton(player),
               BookmarkButton(player),
@@ -176,8 +175,8 @@ class MiniPlayer extends ConsumerWidget {
             return Text(
               player.error ??
                   '${ch.title} · ${formatDuration(chLeft)} left in ch. · '
-                      '${formatDuration((book.duration - position) / player.speed)}'
-                      ' left',
+                      '${formatDuration(math.max(0.0, book.duration - position) / player.speed)} left'
+                      '${player.speed == 1 ? '' : ' (at ${formatSpeed(player.speed)})'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: quiet,
@@ -216,6 +215,27 @@ class _NextInSeriesBanner extends ConsumerWidget {
   const _NextInSeriesBanner({required this.player});
   final BookPlayer player;
 
+  Future<(String, String, bool, bool)?> _resolveNext(
+    Session session,
+    String finishedId,
+  ) async {
+    if (player.playNextQueue.isNotEmpty) {
+      final id = player.playNextQueue.first;
+      final row = await (session.db.select(
+        session.db.item,
+      )..where((i) => i.id.equals(id))).getSingleOrNull();
+      if (row != null) {
+        final dl = await (session.db.select(
+          session.db.download,
+        )..where((d) => d.itemId.equals(id))).getSingleOrNull();
+        return (row.id, row.title, true, dl?.status == 'complete');
+      }
+    }
+    final next = await session.queries.nextInSeries(finishedId);
+    if (next != null) return (next.id, next.title, false, next.downloaded);
+    return null;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
@@ -224,11 +244,12 @@ class _NextInSeriesBanner extends ConsumerWidget {
       valueListenable: player.justFinishedId,
       builder: (context, finishedId, _) {
         if (finishedId == null) return const SizedBox.shrink();
-        return FutureBuilder<Book?>(
-          future: session.queries.nextInSeries(finishedId),
+        return FutureBuilder<(String, String, bool, bool)?>(
+          future: _resolveNext(session, finishedId),
           builder: (context, snap) {
             final next = snap.data;
             if (next == null) return const SizedBox.shrink();
+            final (id, title, fromQueue, downloaded) = next;
             return Padding(
               padding: const EdgeInsets.only(bottom: Space.s2),
               child: _Raised(
@@ -238,7 +259,9 @@ class _NextInSeriesBanner extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          'Up next in series: ${next.title}',
+                          fromQueue
+                              ? 'Up next in queue: $title'
+                              : 'Up next in series: $title',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: context.type.callout,
@@ -247,15 +270,16 @@ class _NextInSeriesBanner extends ConsumerWidget {
                       TextButton(
                         onPressed: () {
                           player.clearJustFinished();
-                          unawaited(player.open(next.id));
+                          if (fromQueue) unawaited(player.removeFromQueue(id));
+                          unawaited(player.open(id));
                         },
                         child: const Text('Play next'),
                       ),
-                      if (!next.downloaded)
+                      if (!downloaded)
                         IconButton(
                           tooltip: 'Download next book',
                           onPressed: () {
-                            unawaited(session.downloads.add(next.id));
+                            unawaited(session.downloads.add(id));
                             player.clearJustFinished();
                           },
                           icon: const Icon(Symbols.download_rounded, size: 20),

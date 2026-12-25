@@ -28,3 +28,12 @@ String formatClock(double seconds) {
 /// "1.25x", "2x".
 String formatSpeed(double speed) =>
     '${speed.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '')}x';
+
+/// "4h 12m left", or "4h 12m left (at 1.5x)" when [speed] != 1.
+String formatDurationLeft(double seconds, double speed) {
+  final safeSpeed = speed <= 0 ? 1.0 : speed;
+  final left = formatDuration((seconds < 0 ? 0.0 : seconds) / safeSpeed);
+  return safeSpeed == 1.0
+      ? '$left left'
+      : '$left left (at ${formatSpeed(safeSpeed)})';
+}

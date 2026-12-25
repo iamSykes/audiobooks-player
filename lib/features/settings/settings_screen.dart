@@ -8,6 +8,7 @@ import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/audio_engine.dart';
+import '../../playback/book_player.dart';
 import 'storage_section.dart';
 import 'update_section.dart';
 
@@ -63,6 +64,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ]),
         _Group('Listening', [_ListeningSync(session)]),
+        const _Group('App update', [UpdateSection()]),
         _Group('Storage', [StorageSection(session)]),
         _Group('Appearance', [
           Wrap(
@@ -84,7 +86,6 @@ class SettingsScreen extends ConsumerWidget {
             ],
           ),
         ]),
-        const _Group('App update', [UpdateSection()]),
         _Group('Playback', [_PlaybackPrefs(session)]),
         _Group('Goals & Notes Backup', [_GoalsAndBackup(session)]),
         _Group('Account', [
@@ -258,12 +259,97 @@ class _PlaybackPrefs extends StatelessWidget {
             player.shakeToExtend,
             (on) => unawaited(player.setShakeToExtend(on)),
           ),
+          _toggle(
+            context,
+            'Chime before sleep timer stops',
+            'Plays a subtle sound right before auto-pausing.',
+            player.sleepChime,
+            (on) => unawaited(player.setSleepChime(on)),
+          ),
           const SizedBox(height: Space.s2),
           Align(
             alignment: Alignment.centerLeft,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text('Default speed (all books)', style: context.type.callout),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final s in player.speedPresets)
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: formatSpeed(s),
+                          selected: (player.defaultSpeed - s).abs() < 0.01,
+                          onPressed: () => unawaited(player.setDefaultSpeed(s)),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: () => unawaited(_editPresets(context, player)),
+                      child: const Text('Edit presets…'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: Space.s3),
+                Text('Skip back interval', style: context.type.callout),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final sec in const [10, 15, 30, 45, 60, 90])
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: '${sec}s',
+                          selected: player.skipBackSeconds == sec,
+                          onPressed: () =>
+                              unawaited(player.setSkipBackSeconds(sec)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.s3),
+                Text('Skip forward interval', style: context.type.callout),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final sec in const [10, 15, 30, 45, 60, 90])
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: '${sec}s',
+                          selected: player.skipForwardSeconds == sec,
+                          onPressed: () =>
+                              unawaited(player.setSkipForwardSeconds(sec)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.s3),
+                Text(
+                  'Headset & car Next/Prev buttons',
+                  style: context.type.callout,
+                ),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final mode in MediaButtonMode.values)
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: mode.label,
+                          selected: player.mediaButtonMode == mode,
+                          onPressed: () =>
+                              unawaited(player.setMediaButtonMode(mode)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.s3),
                 Text('EQ preset', style: context.type.callout),
                 const SizedBox(height: Space.s2),
                 Wrap(
@@ -308,6 +394,46 @@ class _PlaybackPrefs extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _editPresets(BuildContext context, BookPlayer player) async {
+    final controller = TextEditingController(
+      text: player.speedPresets.map((s) => s.toString()).join(', '),
+    );
+    final saved = await showDialog<List<double>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Speed presets'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Comma-separated speeds (0.5–3.0)',
+            hintText: '0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final list = controller.text
+                  .split(',')
+                  .map((p) => double.tryParse(p.trim()))
+                  .whereType<double>()
+                  .toList();
+              Navigator.of(context).pop(list);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved != null && saved.isNotEmpty) {
+      await player.setSpeedPresets(saved);
+    }
   }
 
   Widget _toggle(

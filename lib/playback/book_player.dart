@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 
 import '../core/api/abs_client.dart';
 import '../core/api/api_exception.dart';
@@ -12,6 +14,42 @@ import '../downloads/download_manager.dart';
 import '../sync/progress_store.dart';
 import '../sync/progress_sync.dart';
 import 'audio_engine.dart';
+
+enum MediaButtonMode {
+  skip('Skip seconds'),
+  chapters('Change chapters');
+
+  const MediaButtonMode(this.label);
+  final String label;
+}
+
+@immutable
+class ListeningEvent {
+  const ListeningEvent({
+    required this.atMs,
+    required this.positionS,
+    required this.label,
+  });
+
+  final int atMs;
+  final double positionS;
+  final String label;
+
+  Map<String, dynamic> toJson() => {
+    'at': atMs,
+    'pos': positionS,
+    'label': label,
+  };
+
+  static ListeningEvent? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final at = (raw['at'] as num?)?.toInt();
+    final pos = (raw['pos'] as num?)?.toDouble();
+    final label = raw['label'] as String?;
+    if (at == null || pos == null || label == null) return null;
+    return ListeningEvent(atMs: at, positionS: pos, label: label);
+  }
+}
 
 @immutable
 class LoadedBook {
@@ -58,9 +96,22 @@ class BookPlayer extends ChangeNotifier {
     required this.createEngine,
     this.localBook,
     this.isOnline,
-  });
+  }) {
+    unawaited(_loadGlobalPrefs());
+  }
 
   static const minSpeed = 0.5, maxSpeed = 3.0;
+  static const defaultSpeedPresets = [
+    0.75,
+    1.0,
+    1.1,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.5,
+    3.0,
+  ];
   static const smartRewindKey = 'smart_rewind';
   static const voiceBoostKey = 'voice_boost';
   static const skipSilenceKey = 'skip_silence';
@@ -68,8 +119,15 @@ class BookPlayer extends ChangeNotifier {
   static const monoAudioKey = 'mono_audio';
   static const shakeToExtendKey = 'shake_to_extend';
   static const autoSleepMinutesKey = 'auto_sleep_minutes';
+  static const skipBackKey = 'skip_back_seconds';
+  static const skipForwardKey = 'skip_forward_seconds';
+  static const mediaButtonModeKey = 'media_button_mode';
+  static const speedPresetsKey = 'speed_presets';
+  static const sleepChimeKey = 'sleep_chime';
+  static const playNextQueueKey = 'play_next_queue';
   static const _saveEvery = 5, _sendEvery = 15;
   static const _fade = Duration(seconds: 20);
+  static const _maxLogEntries = 50;
 
   /// After a pause this long, listening counts as a new session.
   static const _longPause = Duration(minutes: 30);
@@ -102,7 +160,7 @@ class BookPlayer extends ChangeNotifier {
   final otherDeviceActive = ValueNotifier<String?>(null);
 
   /// Set when a book finishes naturally so the UI can offer the next book in
-  /// its series.
+  /// its series (or queued next book).
   final justFinishedId = ValueNotifier<String?>(null);
 
   /// What the listener asked for, even while the audio is still loading.
@@ -122,8 +180,32 @@ class BookPlayer extends ChangeNotifier {
   double get speed => _speed;
   double _speed = 1;
 
+  double get defaultSpeed => _defaultSpeed;
+  double _defaultSpeed = 1;
+
   bool get hasCustomSpeed => _hasCustomSpeed;
   bool _hasCustomSpeed = false;
+
+  List<double> get speedPresets => List.unmodifiable(_speedPresets);
+  List<double> _speedPresets = List.of(defaultSpeedPresets);
+
+  int get skipBackSeconds => _skipBackSeconds;
+  int _skipBackSeconds = 15;
+
+  int get skipForwardSeconds => _skipForwardSeconds;
+  int _skipForwardSeconds = 30;
+
+  MediaButtonMode get mediaButtonMode => _mediaButtonMode;
+  MediaButtonMode _mediaButtonMode = MediaButtonMode.skip;
+
+  bool get sleepChime => _sleepChime;
+  bool _sleepChime = false;
+
+  List<ListeningEvent> get listeningLog => List.unmodifiable(_listeningLog);
+  List<ListeningEvent> _listeningLog = [];
+
+  List<String> get playNextQueue => List.unmodifiable(_playNextQueue);
+  List<String> _playNextQueue = [];
 
   bool get voiceBoost => _voiceBoost;
   bool _voiceBoost = false;
@@ -219,6 +301,79 @@ class BookPlayer extends ChangeNotifier {
     await play(resume: at == null);
   }
 
+  Future<void> _loadGlobalPrefs() async {
+    try {
+      final globalSpeed = await _store.setting('speed');
+      final skipBack = await _store.setting(skipBackKey);
+      final skipFwd = await _store.setting(skipForwardKey);
+      final mediaMode = await _store.setting(mediaButtonModeKey);
+      final presetsRaw = await _store.setting(speedPresetsKey);
+      final chime = await _store.setting(sleepChimeKey);
+      final queueRaw = await _store.setting(playNextQueueKey);
+      if (_shutDown) return;
+      var changed = false;
+      final nextDefaultSpeed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
+        minSpeed,
+        maxSpeed,
+      );
+      if (nextDefaultSpeed != _defaultSpeed) {
+        _defaultSpeed = nextDefaultSpeed;
+        changed = true;
+      }
+      final nextBack = (int.tryParse(skipBack ?? '') ?? 15).clamp(5, 120);
+      if (nextBack != _skipBackSeconds) {
+        _skipBackSeconds = nextBack;
+        changed = true;
+      }
+      final nextFwd = (int.tryParse(skipFwd ?? '') ?? 30).clamp(5, 120);
+      if (nextFwd != _skipForwardSeconds) {
+        _skipForwardSeconds = nextFwd;
+        changed = true;
+      }
+      final nextMode = MediaButtonMode.values.firstWhere(
+        (m) => m.name == mediaMode,
+        orElse: () => MediaButtonMode.skip,
+      );
+      if (nextMode != _mediaButtonMode) {
+        _mediaButtonMode = nextMode;
+        changed = true;
+      }
+      if (presetsRaw != null && presetsRaw.isNotEmpty) {
+        final parsed = jsonDecode(presetsRaw);
+        if (parsed is List) {
+          final list = parsed
+              .whereType<num>()
+              .map((n) => n.toDouble().clamp(minSpeed, maxSpeed))
+              .toSet()
+              .toList()
+            ..sort();
+          if (list.isNotEmpty && !listEquals(list, _speedPresets)) {
+            _speedPresets = list;
+            changed = true;
+          }
+        }
+      }
+      final nextChime = chime == '1';
+      if (nextChime != _sleepChime) {
+        _sleepChime = nextChime;
+        changed = true;
+      }
+      if (queueRaw != null && queueRaw.isNotEmpty) {
+        final parsed = jsonDecode(queueRaw);
+        if (parsed is List) {
+          final nextQueue = parsed.whereType<String>().toList();
+          if (!listEquals(nextQueue, _playNextQueue)) {
+            _playNextQueue = nextQueue;
+            changed = true;
+          }
+        }
+      }
+      if (changed) notifyListeners();
+    } catch (_) {
+      // Tests or closing DB may abort early.
+    }
+  }
+
   Future<bool> _show(String itemId) async {
     final turn = ++_turn;
     await _closeStream();
@@ -254,6 +409,7 @@ class BookPlayer extends ChangeNotifier {
     final monoPref = await _store.setting(monoAudioKey);
     final shakePref = await _store.setting(shakeToExtendKey);
     final autoSleepPref = await _store.setting(autoSleepMinutesKey);
+    final logRaw = await _store.setting('log:$itemId');
     final saved = await _store.progress(itemId);
     if (turn != _turn || _shutDown) return false;
 
@@ -271,9 +427,17 @@ class BookPlayer extends ChangeNotifier {
           endS: item.durationS,
         ),
     ]);
+    _defaultSpeed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
+      minSpeed,
+      maxSpeed,
+    );
     _hasCustomSpeed = bookSpeed != null && bookSpeed.isNotEmpty;
-    final effective = _hasCustomSpeed ? bookSpeed : globalSpeed;
-    _speed = (double.tryParse(effective ?? '') ?? 1).clamp(minSpeed, maxSpeed);
+    _speed = _hasCustomSpeed
+        ? (double.tryParse(bookSpeed!) ?? _defaultSpeed).clamp(
+            minSpeed,
+            maxSpeed,
+          )
+        : _defaultSpeed;
     _smartRewind = smartRewindPref == '1';
     _voiceBoost = voiceBoostPref == '1';
     _skipSilence = skipSilencePref == '1';
@@ -285,6 +449,18 @@ class BookPlayer extends ChangeNotifier {
     _shakeToExtend = shakePref != '0';
     _autoSleepMinutes = int.tryParse(autoSleepPref ?? '') ?? 0;
     _lastInteraction = DateTime.now();
+    _listeningLog = [];
+    if (logRaw != null && logRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(logRaw);
+        if (decoded is List) {
+          _listeningLog = decoded
+              .map(ListeningEvent.fromJson)
+              .whereType<ListeningEvent>()
+              .toList();
+        }
+      } catch (_) {}
+    }
     _usingHls = false;
     _triedTranscode = false;
     otherDeviceActive.value = null;
@@ -351,6 +527,7 @@ class BookPlayer extends ChangeNotifier {
     _attempt = 0;
     _brokeAt = null;
     recordInteraction();
+    _recordLog(position.value < 5 ? 'Started' : 'Resumed');
     // Ran out during a pause.
     if (_sleep?.until?.isBefore(DateTime.now()) ?? false) _sleep = null;
     notifyListeners();
@@ -408,6 +585,7 @@ class BookPlayer extends ChangeNotifier {
     if (!_playing) return;
     _playing = false;
     _pausedAt = DateTime.now();
+    _recordLog('Paused');
     _count();
     _stopTicking();
     notifyListeners();
@@ -522,6 +700,7 @@ class BookPlayer extends ChangeNotifier {
       case EngineCompleted():
         if (!_playing) return;
         position.value = book.duration;
+        _recordLog('Finished');
         justFinishedId.value = book.item.id;
         unawaited(pause());
       case EngineFailed():
@@ -578,8 +757,9 @@ class BookPlayer extends ChangeNotifier {
   Future<void> seek(double seconds, {bool undoable = false}) async {
     if (_book == null) return;
     recordInteraction();
+    final before = position.value;
     if (undoable) {
-      _undo = position.value;
+      _undo = before;
       _undoTimer?.cancel();
       _undoTimer = Timer(const Duration(seconds: 5), () {
         _undo = null;
@@ -587,6 +767,9 @@ class BookPlayer extends ChangeNotifier {
       });
     }
     _setPosition(seconds);
+    if ((position.value - before).abs() >= 30 || undoable) {
+      _recordLog(undoable ? 'Jumped' : 'Skipped', before);
+    }
     notifyListeners();
     await _moveEngine();
     await _save(listened: _playing);
@@ -649,17 +832,37 @@ class BookPlayer extends ChangeNotifier {
     await goToChapter(into > 3 ? chapter : chapter - 1);
   }
 
-  Future<void> setSpeed(double value) async {
+  /// Sets playback speed for the current book only unless [saveAsDefault] is
+  /// true. Changing one book's speed no longer overwrites the global default.
+  Future<void> setSpeed(double value, {bool saveAsDefault = false}) async {
     final book = _book;
     if (book == null) return;
     // In steps of 0.05, without rounding errors adding up.
     recordInteraction();
     _speed = ((value * 20).round() / 20).clamp(minSpeed, maxSpeed);
-    _hasCustomSpeed = true;
+    if (saveAsDefault) {
+      _defaultSpeed = _speed;
+      _hasCustomSpeed = false;
+      await _store.saveSetting('speed', '$_defaultSpeed');
+      await _store.saveSetting('speed:${book.item.id}', '');
+    } else {
+      _hasCustomSpeed = (_speed - _defaultSpeed).abs() > 0.001;
+      await _store.saveSetting('speed:${book.item.id}', '$_speed');
+    }
     notifyListeners();
     await _engine?.setSpeed(_speed);
-    await _store.saveSetting('speed:${book.item.id}', '$_speed');
-    await _store.saveSetting('speed', '$_speed');
+  }
+
+  /// Updates the global default speed used for books without a custom speed.
+  Future<void> setDefaultSpeed(double value) async {
+    recordInteraction();
+    _defaultSpeed = ((value * 20).round() / 20).clamp(minSpeed, maxSpeed);
+    await _store.saveSetting('speed', '$_defaultSpeed');
+    if (!_hasCustomSpeed) {
+      _speed = _defaultSpeed;
+      await _engine?.setSpeed(_speed);
+    }
+    notifyListeners();
   }
 
   /// Clears this book's saved speed and falls back to the global default.
@@ -668,12 +871,49 @@ class BookPlayer extends ChangeNotifier {
     if (book == null) return;
     _hasCustomSpeed = false;
     final globalSpeed = await _store.setting('speed');
-    _speed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
+    _defaultSpeed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
       minSpeed,
       maxSpeed,
     );
+    _speed = _defaultSpeed;
     await _store.saveSetting('speed:${book.item.id}', '');
     await _engine?.setSpeed(_speed);
+    notifyListeners();
+  }
+
+  Future<void> setSkipBackSeconds(int seconds) async {
+    _skipBackSeconds = seconds.clamp(5, 120);
+    await _store.saveSetting(skipBackKey, '$_skipBackSeconds');
+    notifyListeners();
+  }
+
+  Future<void> setSkipForwardSeconds(int seconds) async {
+    _skipForwardSeconds = seconds.clamp(5, 120);
+    await _store.saveSetting(skipForwardKey, '$_skipForwardSeconds');
+    notifyListeners();
+  }
+
+  Future<void> setMediaButtonMode(MediaButtonMode mode) async {
+    _mediaButtonMode = mode;
+    await _store.saveSetting(mediaButtonModeKey, mode.name);
+    notifyListeners();
+  }
+
+  Future<void> setSpeedPresets(List<double> presets) async {
+    final clean = presets
+        .map((v) => ((v * 20).round() / 20).clamp(minSpeed, maxSpeed))
+        .toSet()
+        .toList()
+      ..sort();
+    if (clean.isEmpty) return;
+    _speedPresets = clean;
+    await _store.saveSetting(speedPresetsKey, jsonEncode(clean));
+    notifyListeners();
+  }
+
+  Future<void> setSleepChime(bool enabled) async {
+    _sleepChime = enabled;
+    await _store.saveSetting(sleepChimeKey, enabled ? '1' : '0');
     notifyListeners();
   }
 
@@ -802,6 +1042,8 @@ class BookPlayer extends ChangeNotifier {
     }
     if (left == Duration.zero) {
       _sleep = null;
+      _recordLog('Sleep timer stopped');
+      if (_sleepChime) unawaited(SystemSound.play(SystemSoundType.click));
       unawaited(pause());
     } else if (left < _fade) {
       _faded = true;
@@ -960,8 +1202,89 @@ class BookPlayer extends ChangeNotifier {
         ? '${book.chapters[chapter].title}, ${formatClock(end.toDouble())}'
         : 'Clip ${formatClock(start.toDouble())}–${formatClock(end.toDouble())}';
     await sync.addBookmark(book.item.id, start, label);
+    _recordLog('Bookmarked', start.toDouble());
     return start;
   }
+
+  /// Updates the label/note of an existing bookmark at [timeS] without
+  /// creating a duplicate entry at the current playback time.
+  Future<void> updateBookmark(int timeS, String note) async {
+    final book = _book;
+    if (book == null) return;
+    recordInteraction();
+    final trimmed = note.trim();
+    if (trimmed.isEmpty) return;
+    await sync.addBookmark(book.item.id, timeS, trimmed);
+  }
+
+  void _recordLog(String label, [double? atPosition]) {
+    final book = _book;
+    if (book == null || _shutDown) return;
+    final entry = ListeningEvent(
+      atMs: DateTime.now().millisecondsSinceEpoch,
+      positionS: atPosition ?? position.value,
+      label: label,
+    );
+    _listeningLog = [
+      entry,
+      ..._listeningLog,
+    ].take(_maxLogEntries).toList();
+    unawaited(
+      _store.saveSetting(
+        'log:${book.item.id}',
+        jsonEncode([for (final e in _listeningLog) e.toJson()]),
+      ),
+    );
+  }
+
+  Future<void> clearListeningLog() async {
+    final book = _book;
+    if (book == null) return;
+    _listeningLog = [];
+    await _store.saveSetting('log:${book.item.id}', '[]');
+    notifyListeners();
+  }
+
+  Future<void> addToQueue(String itemId, {bool next = false}) async {
+    _playNextQueue.remove(itemId);
+    if (next) {
+      _playNextQueue.insert(0, itemId);
+    } else {
+      _playNextQueue.add(itemId);
+    }
+    await _saveQueue();
+    notifyListeners();
+  }
+
+  Future<void> removeFromQueue(String itemId) async {
+    if (!_playNextQueue.remove(itemId)) return;
+    await _saveQueue();
+    notifyListeners();
+  }
+
+  Future<void> reorderQueue(
+    int oldIndex,
+    int newIndex, {
+    bool adjusted = false,
+  }) async {
+    if (oldIndex < 0 || oldIndex >= _playNextQueue.length) return;
+    var target = newIndex;
+    if (!adjusted && target > oldIndex) target--;
+    target = target.clamp(0, _playNextQueue.length - 1);
+    final item = _playNextQueue.removeAt(oldIndex);
+    _playNextQueue.insert(target, item);
+    await _saveQueue();
+    notifyListeners();
+  }
+
+  Future<void> clearQueue() async {
+    _playNextQueue = [];
+    await _saveQueue();
+    notifyListeners();
+  }
+
+  Future<void> _saveQueue() =>
+      _store.saveSetting(playNextQueueKey, jsonEncode(_playNextQueue));
 
   /// Saves the position and lets go of the audio and the database.
   Future<void> shutDown() async {

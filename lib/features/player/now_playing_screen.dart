@@ -13,6 +13,7 @@ import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
 import '../library/library_screen.dart' show openBook;
+import 'car_mode_screen.dart';
 import 'cover_palette.dart';
 import 'mini_player.dart';
 import 'player_controls.dart';
@@ -92,6 +93,11 @@ class NowPlayingScreen extends ConsumerWidget {
               icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
             ),
             const Spacer(),
+            IconButton(
+              tooltip: 'Car Mode',
+              onPressed: () => unawaited(openCarMode(context)),
+              icon: const Icon(Symbols.directions_car_rounded),
+            ),
             IconButton(
               tooltip: 'Chapters and bookmarks',
               onPressed: () => _showLists(context, player),
@@ -177,7 +183,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
   late final _scroll = ScrollController()..addListener(_scrolled);
   final _inLists = ValueNotifier(false);
   final _top = GlobalKey(), _tabs = GlobalKey();
-  bool _bookmarks = false;
+  _PlayerTab _tab = _PlayerTab.chapters;
   String? _bookId;
   Stream<List<BookmarkRow>>? _saved;
 
@@ -190,8 +196,8 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
 
   /// Scrolls down to the chapter that is playing.
   Future<void> _showChapter() async {
-    if (_bookmarks) {
-      setState(() => _bookmarks = false);
+    if (_tab != _PlayerTab.chapters) {
+      setState(() => _tab = _PlayerTab.chapters);
       await WidgetsBinding.instance.endOfFrame;
     }
     if (!mounted) return;
@@ -225,11 +231,11 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
     builder: (context, inLists, _) => !inLists
         ? const SizedBox.shrink()
         : _ListTabs(
-            bookmarks: _bookmarks,
+            selected: _tab,
             onChanged: (v) {
-              if (v == _bookmarks) return;
+              if (v == _tab) return;
               _scroll.jumpTo(_top.currentContext?.size?.height ?? 0);
-              setState(() => _bookmarks = v);
+              setState(() => _tab = v);
             },
           ),
   );
@@ -256,6 +262,11 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                 icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
               ),
               Expanded(child: Center(child: _tabsAbove())),
+              IconButton(
+                tooltip: 'Car Mode',
+                onPressed: () => unawaited(openCarMode(context)),
+                icon: const Icon(Symbols.directions_car_rounded),
+              ),
               IconButton(
                 tooltip: 'Chapters and bookmarks',
                 onPressed: _showChapter,
@@ -307,27 +318,40 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                             key: _tabs,
                             padding: const EdgeInsets.only(bottom: Space.s2),
                             child: _ListTabs(
-                              bookmarks: _bookmarks,
-                              onChanged: (v) => setState(() => _bookmarks = v),
+                              selected: _tab,
+                              onChanged: (v) => setState(() => _tab = v),
                             ),
                           ),
                         ),
                       ),
                       SliverPadding(
                         padding: side.copyWith(bottom: Space.s8),
-                        sliver: _bookmarks
-                            ? _bookmarkList(player)
-                            : ValueListenableBuilder(
-                                valueListenable: player.position,
-                                // It only depends on which chapter is playing.
-                                builder: (context, _, _) => _ChapterList(
-                                  player: player,
-                                  book: book,
-                                  current: player.chapter,
-                                  rowHeight: PlayerLists.rowHeight,
-                                  onChosen: _chosen,
-                                ),
-                              ),
+                        sliver: switch (_tab) {
+                          _PlayerTab.bookmarks => _bookmarkList(player),
+                          _PlayerTab.history => SliverToBoxAdapter(
+                            child: SizedBox(
+                              height: 360,
+                              child: _HistoryList(player, onChosen: _chosen),
+                            ),
+                          ),
+                          _PlayerTab.queue => SliverToBoxAdapter(
+                            child: SizedBox(
+                              height: 360,
+                              child: _QueueList(player, onChosen: _chosen),
+                            ),
+                          ),
+                          _PlayerTab.chapters => ValueListenableBuilder(
+                            valueListenable: player.position,
+                            // It only depends on which chapter is playing.
+                            builder: (context, _, _) => _ChapterList(
+                              player: player,
+                              book: book,
+                              current: player.chapter,
+                              rowHeight: PlayerLists.rowHeight,
+                              onChosen: _chosen,
+                            ),
+                          ),
+                        },
                       ),
                     ],
                   ),
@@ -352,10 +376,29 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
           ),
         );
       }
-      return SliverList.builder(
-        itemCount: saved.length,
-        itemBuilder: (context, i) =>
-            _bookmarkRow(player, saved[i], onChosen: _chosen),
+      return SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () =>
+                    unawaited(_exportBookmarksMarkdown(context, player, saved)),
+                icon: const Icon(Symbols.download_rounded, size: 18),
+                label: const Text('Export Markdown'),
+              ),
+            ),
+          ),
+          SliverList.builder(
+            itemCount: saved.length,
+            itemBuilder: (context, i) => _bookmarkRow(
+              context,
+              player,
+              saved[i],
+              onChosen: _chosen,
+            ),
+          ),
+        ],
       );
     },
   );
@@ -440,7 +483,7 @@ class _Controls extends StatelessWidget {
               onPressed: player.previousChapter,
               icon: const Icon(Symbols.skip_previous_rounded, fill: 1),
             ),
-            SkipButton(player, -15, size: 30),
+            SkipButton(player, -player.skipBackSeconds, size: 30),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Space.s3),
               child: PlayButton(
@@ -449,7 +492,7 @@ class _Controls extends StatelessWidget {
                 onDark: true,
               ),
             ),
-            SkipButton(player, 30, size: 30),
+            SkipButton(player, player.skipForwardSeconds, size: 30),
             IconButton(
               tooltip: 'Next chapter',
               onPressed: player.nextChapter,
@@ -513,12 +556,22 @@ class PlayerLists extends ConsumerStatefulWidget {
   ConsumerState<PlayerLists> createState() => _PlayerListsState();
 }
 
+enum _PlayerTab {
+  chapters('Chapters'),
+  bookmarks('Bookmarks'),
+  history('History'),
+  queue('Queue');
+
+  const _PlayerTab(this.label);
+  final String label;
+}
+
 class _PlayerListsState extends ConsumerState<PlayerLists> {
   late final _scroll = ScrollController(
     initialScrollOffset:
         math.max(0, widget.player.chapter - 1) * PlayerLists.rowHeight,
   );
-  bool _bookmarks = false;
+  _PlayerTab _tab = _PlayerTab.chapters;
   String? _bookId;
   String _bookmarkQuery = '';
   final _bookmarkSearch = TextEditingController();
@@ -545,16 +598,25 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _ListTabs(
-          bookmarks: _bookmarks,
-          onChanged: (v) => setState(() => _bookmarks = v),
+          selected: _tab,
+          onChanged: (v) => setState(() => _tab = v),
         ),
         const SizedBox(height: Space.s2),
         Expanded(
           child: Material(
             type: MaterialType.transparency,
-            child: _bookmarks
-                ? _bookmarkList(player)
-                : _chapterList(player, book),
+            child: switch (_tab) {
+              _PlayerTab.chapters => _chapterList(player, book),
+              _PlayerTab.bookmarks => _bookmarkList(player),
+              _PlayerTab.history => _HistoryList(
+                player,
+                onChosen: widget.onChosen,
+              ),
+              _PlayerTab.queue => _QueueList(
+                player,
+                onChosen: widget.onChosen,
+              ),
+            },
           ),
         ),
       ],
@@ -596,24 +658,37 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
         children: [
           Padding(
             padding: const EdgeInsets.only(bottom: Space.s2),
-            child: TextField(
-              controller: _bookmarkSearch,
-              onChanged: (v) => setState(() => _bookmarkQuery = v),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Search bookmarks',
-                prefixIcon: const Icon(Symbols.search_rounded, size: 18),
-                suffixIcon: q.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const Icon(Symbols.close_rounded, size: 18),
-                        onPressed: () {
-                          _bookmarkSearch.clear();
-                          setState(() => _bookmarkQuery = '');
-                        },
-                      ),
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _bookmarkSearch,
+                    onChanged: (v) => setState(() => _bookmarkQuery = v),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Search bookmarks',
+                      prefixIcon: const Icon(Symbols.search_rounded, size: 18),
+                      suffixIcon: q.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(Symbols.close_rounded, size: 18),
+                              onPressed: () {
+                                _bookmarkSearch.clear();
+                                setState(() => _bookmarkQuery = '');
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Export bookmarks (Markdown)',
+                  icon: const Icon(Symbols.download_rounded, size: 20),
+                  onPressed: () => unawaited(
+                    _exportBookmarksMarkdown(context, player, saved),
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -622,6 +697,7 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
                 : ListView.builder(
                     itemCount: filtered.length,
                     itemBuilder: (context, i) => _bookmarkRow(
+                      context,
                       player,
                       filtered[i],
                       onChosen: widget.onChosen,
@@ -635,30 +711,138 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
 }
 
 class _ListTabs extends StatelessWidget {
-  const _ListTabs({required this.bookmarks, required this.onChanged});
-  final bool bookmarks;
-  final ValueChanged<bool> onChanged;
+  const _ListTabs({required this.selected, required this.onChanged});
+  final _PlayerTab selected;
+  final ValueChanged<_PlayerTab> onChanged;
 
   @override
   Widget build(BuildContext context) => Wrap(
     spacing: Space.s2,
+    runSpacing: Space.s2,
     children: [
-      for (final (label, value) in const [
-        ('Chapters', false),
-        ('Bookmarks', true),
-      ])
+      for (final tab in _PlayerTab.values)
         IntrinsicWidth(
           child: AppChip(
-            label: label,
-            selected: bookmarks == value,
-            onPressed: () => onChanged(value),
+            label: tab.label,
+            selected: selected == tab,
+            onPressed: () => onChanged(tab),
           ),
         ),
     ],
   );
 }
 
+Future<void> _exportBookmarksMarkdown(
+  BuildContext context,
+  BookPlayer player,
+  List<BookmarkRow> saved,
+) async {
+  final book = player.book;
+  final title = book?.item.title ?? 'Audiobook';
+  final author = book?.item.authorDisplay;
+  final md = StringBuffer()
+    ..writeln('# $title${author == null ? '' : ' — $author'}')
+    ..writeln()
+    ..writeln('## Bookmarks & Notes')
+    ..writeln();
+  for (final b in saved) {
+    md.writeln('- **${formatClock(b.timeS.toDouble())}** — ${b.title}');
+  }
+  await Clipboard.setData(ClipboardData(text: md.toString()));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('Copied ${saved.length} bookmarks as Markdown.'),
+      ),
+    );
+}
+
+Future<void> _showQuoteCard(
+  BuildContext context,
+  BookPlayer player,
+  BookmarkRow b,
+) async {
+  final book = player.book;
+  if (book == null) return;
+  final chIdx = book.chapterAt(b.timeS.toDouble());
+  final chapterTitle = book.chapters[chIdx].title;
+  final stamp = formatClock(b.timeS.toDouble());
+  final quoteText = '"${b.title}"\n— ${book.item.title}'
+      '${book.item.authorDisplay == null ? '' : ', ${book.item.authorDisplay}'}'
+      ' ($chapterTitle, $stamp)';
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: const Color(0xFF14181F),
+      content: Container(
+        width: 340,
+        padding: const EdgeInsets.all(Space.s5),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF232B38), Color(0xFF111419)],
+          ),
+          borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              book.item.title.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white60,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: Space.s3),
+            Text(
+              b.title,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: Space.s4),
+            Text(
+              [
+                ?book.item.authorDisplay,
+                chapterTitle,
+                stamp,
+              ].join(' · '),
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => unawaited(
+            Clipboard.setData(ClipboardData(text: quoteText)),
+          ),
+          child: const Text('Copy quote'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
 Widget _bookmarkRow(
+  BuildContext context,
   BookPlayer player,
   BookmarkRow b, {
   VoidCallback? onChosen,
@@ -672,6 +856,11 @@ Widget _bookmarkRow(
   trailing: Row(
     mainAxisSize: MainAxisSize.min,
     children: [
+      IconButton(
+        tooltip: 'Quote card',
+        icon: const Icon(Symbols.format_quote_rounded, size: 18),
+        onPressed: () => unawaited(_showQuoteCard(context, player, b)),
+      ),
       IconButton(
         tooltip: 'Copy bookmark',
         icon: const Icon(Symbols.content_copy_rounded, size: 18),
@@ -691,6 +880,143 @@ Widget _bookmarkRow(
     ],
   ),
 );
+
+/// Chronological Listening Log so accidental jumps or falling asleep can be
+/// undone in one tap.
+class _HistoryList extends StatelessWidget {
+  const _HistoryList(this.player, {this.onChosen});
+  final BookPlayer player;
+  final VoidCallback? onChosen;
+
+  String _timeAgo(int atMs) {
+    final diff = DateTime.now().difference(
+      DateTime.fromMillisecondsSinceEpoch(atMs),
+    );
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: player,
+    builder: (context, _) {
+      final log = player.listeningLog;
+      if (log.isEmpty) {
+        return const EmptyState('No listening events recorded yet.');
+      }
+      return Column(
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => unawaited(player.clearListeningLog()),
+              child: const Text('Clear log'),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: log.length,
+              itemBuilder: (context, i) {
+                final e = log[i];
+                return _Row(
+                  title: '${e.label} · ${_timeAgo(e.atMs)}',
+                  time: formatClock(e.positionS),
+                  onPressed: () {
+                    unawaited(player.seek(e.positionS, undoable: true));
+                    onChosen?.call();
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Persistent "Play Next" queue for books independent of series order.
+class _QueueList extends ConsumerWidget {
+  const _QueueList(this.player, {this.onChosen});
+  final BookPlayer player;
+  final VoidCallback? onChosen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    if (session == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final ids = player.playNextQueue;
+        if (ids.isEmpty) {
+          return const EmptyState(
+            'Your Play Next queue is empty. Right-click or long-press any book to queue it.',
+          );
+        }
+        return FutureBuilder<List<ItemRow>>(
+          future: (session.db.select(
+            session.db.item,
+          )..where((i) => i.id.isIn(ids))).get(),
+          builder: (context, snap) {
+            final byId = {
+              for (final item in snap.data ?? const <ItemRow>[]) item.id: item,
+            };
+            return Column(
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => unawaited(player.clearQueue()),
+                    child: const Text('Clear queue'),
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    itemCount: ids.length,
+                    onReorderItem: (a, b) =>
+                        unawaited(player.reorderQueue(a, b, adjusted: true)),
+                    itemBuilder: (context, i) {
+                      final id = ids[i];
+                      final item = byId[id];
+                      return ListTile(
+                        key: ValueKey('q-$id'),
+                        title: Text(
+                          item?.title ?? id,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: item?.authorDisplay == null
+                            ? null
+                            : Text(
+                                item!.authorDisplay!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                        onTap: () {
+                          unawaited(player.removeFromQueue(id));
+                          unawaited(player.open(id));
+                          onChosen?.call();
+                        },
+                        trailing: IconButton(
+                          tooltip: 'Remove from queue',
+                          icon: const Icon(Symbols.close_rounded, size: 18),
+                          onPressed: () => unawaited(player.removeFromQueue(id)),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
 
 /// A list of its own with a [controller], and otherwise part of another one.
 class _ChapterList extends StatefulWidget {
