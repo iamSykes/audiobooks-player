@@ -67,12 +67,35 @@ class UpdateInfo {
 
 /// The address where both apps find the update list and the files it names.
 class UpdateSource {
-  UpdateSource(String address) : base = Uri.parse(address);
+  UpdateSource(String address, {this.githubToken}) : base = Uri.parse(address);
   final Uri base;
+
+  /// Optional GitHub token for private repositories. Never logged or stored in
+  /// plaintext.
+  final String? githubToken;
+
+  /// Parses `https://github.com/<owner>/<repo>/releases/latest/download` into
+  /// `<owner>/<repo>`, or null if [base] is another host or format.
+  String? get _gitHubRepo {
+    if (base.host != 'github.com') return null;
+    final segs = base.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segs.length >= 5 &&
+        segs[2] == 'releases' &&
+        segs[3] == 'latest' &&
+        segs[4] == 'download') {
+      return '${segs[0]}/${segs[1]}';
+    }
+    return null;
+  }
 
   Future<String> readList() async => utf8.decodeStream(await open(updateList));
 
   Future<Stream<List<int>>> open(String file) async {
+    final token = githubToken?.trim();
+    final repo = _gitHubRepo;
+    if (token != null && token.isNotEmpty && repo != null) {
+      return _openFromGitHubApi(repo, file, token);
+    }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
     try {
@@ -81,13 +104,85 @@ class UpdateSource {
       );
       final response = await request.close();
       if (response.statusCode != 200) {
-        throw UpdateException('There is no update at ${base.host}.');
+        throw UpdateException(
+          'There is no update at ${base.host} (HTTP ${response.statusCode}).',
+        );
       }
       return response;
     } on IOException {
       throw UpdateException("Can't reach ${base.host}. Check your connection.");
     } finally {
       // Lets a running download finish.
+      client.close();
+    }
+  }
+
+  Future<Stream<List<int>>> _openFromGitHubApi(
+    String repo,
+    String file,
+    String token,
+  ) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final metaReq = await client.getUrl(
+        Uri.https('api.github.com', '/repos/$repo/releases/latest'),
+      );
+      metaReq.headers.set('Authorization', 'Bearer $token');
+      metaReq.headers.set('Accept', 'application/vnd.github+json');
+      metaReq.headers.set('User-Agent', 'Audiobooks-Player');
+      final metaRes = await metaReq.close();
+      if (metaRes.statusCode == 401 || metaRes.statusCode == 403) {
+        throw const UpdateException(
+          'GitHub token was rejected. Check Settings > App update.',
+        );
+      }
+      if (metaRes.statusCode != 200) {
+        throw UpdateException(
+          'No latest release found on GitHub (HTTP ${metaRes.statusCode}).',
+        );
+      }
+      final body = await utf8.decodeStream(metaRes);
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final assets = (json['assets'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>();
+      final asset = assets.where((a) => a['name'] == file).firstOrNull;
+      final assetUrl = asset?['url'] as String?;
+      if (assetUrl == null) {
+        throw UpdateException('Missing $file in the latest GitHub release.');
+      }
+
+      final fileReq = await client.getUrl(Uri.parse(assetUrl));
+      fileReq.followRedirects = false;
+      fileReq.headers.set('Authorization', 'Bearer $token');
+      fileReq.headers.set('Accept', 'application/octet-stream');
+      fileReq.headers.set('User-Agent', 'Audiobooks-Player');
+      var fileRes = await fileReq.close();
+      if (fileRes.isRedirect) {
+        final loc = fileRes.headers.value(HttpHeaders.locationHeader);
+        if (loc == null || loc.isEmpty) {
+          throw UpdateException('Missing redirect location for $file.');
+        }
+        await fileRes.drain<void>();
+        final cdnReq = await client.getUrl(Uri.parse(loc));
+        cdnReq.headers.set('User-Agent', 'Audiobooks-Player');
+        fileRes = await cdnReq.close();
+      }
+      if (fileRes.statusCode != 200) {
+        throw UpdateException(
+          'Could not download $file from GitHub (HTTP ${fileRes.statusCode}).',
+        );
+      }
+      return fileRes;
+    } on UpdateException {
+      rethrow;
+    } on IOException {
+      throw const UpdateException(
+        "Can't reach GitHub. Check your connection.",
+      );
+    } catch (_) {
+      throw const UpdateException('The GitHub release could not be read.');
+    } finally {
       client.close();
     }
   }

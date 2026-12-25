@@ -20,15 +20,35 @@ jobs:
           channel: stable
           flutter-version: '3.50.0'
 
+      - name: Read version from pubspec.yaml
+        id: ver
+        shell: pwsh
+        run: |
+          $text = Get-Content pubspec.yaml -Raw
+          if ($text -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)') {
+            throw 'No version line in pubspec.yaml'
+          }
+          "name=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "build=$($Matches[2])" >> $env:GITHUB_OUTPUT
+
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Build Windows release
-        run: flutter build windows --release
-
-      - name: Package zip (Explorer-compatible, no leading ./)
+      - name: Build Windows release (with in-app GitHub updater enabled)
         shell: pwsh
         run: |
+          $src = "https://github.com/${{ github.repository }}/releases/latest/download"
+          flutter build windows --release `
+            --build-name=${{ steps.ver.outputs.name }} `
+            --build-number=${{ steps.ver.outputs.build }} `
+            --dart-define=APP_VERSION=${{ steps.ver.outputs.name }} `
+            --dart-define=APP_BUILD=${{ steps.ver.outputs.build }} `
+            --dart-define=UPDATE_SOURCE=$src
+
+      - name: Package zip (Explorer-compatible, includes update-source.txt)
+        shell: pwsh
+        run: |
+          Set-Content -Path "build\windows\x64\runner\Release\update-source.txt" -Value "installed" -NoNewline -Encoding UTF8
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "audiobooks-windows.zip" -CompressionLevel Optimal
 
       - name: Upload Windows artifact
@@ -53,6 +73,13 @@ jobs:
           channel: stable
           flutter-version: '3.50.0'
 
+      - name: Read version from pubspec.yaml
+        id: ver
+        run: |
+          VER=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${VER%+*}" >> "$GITHUB_OUTPUT"
+          echo "build=${VER#*+}" >> "$GITHUB_OUTPUT"
+
       - name: Get dependencies
         run: flutter pub get
 
@@ -61,8 +88,15 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Build debug APK
-        run: flutter build apk --debug
+      - name: Build debug APK (with in-app GitHub updater enabled)
+        run: |
+          SRC="https://github.com/${{ github.repository }}/releases/latest/download"
+          flutter build apk --debug \
+            --build-name="${{ steps.ver.outputs.name }}" \
+            --build-number="${{ steps.ver.outputs.build }}" \
+            --dart-define="APP_VERSION=${{ steps.ver.outputs.name }}" \
+            --dart-define="APP_BUILD=${{ steps.ver.outputs.build }}" \
+            --dart-define="UPDATE_SOURCE=$SRC"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -75,6 +109,16 @@ jobs:
     runs-on: ubuntu-latest
     needs: [build-windows, build-android]
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from pubspec.yaml
+        id: ver
+        run: |
+          VER=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${VER%+*}" >> "$GITHUB_OUTPUT"
+          echo "build=${VER#*+}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER%+*}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@v4
         with:
           name: audiobooks-windows
@@ -88,12 +132,14 @@ jobs:
       - name: Rename APK and write latest.json
         run: |
           mv release-assets/app-debug.apk release-assets/audiobooks-android-debug.apk
-          python3 - <<'EOF'
+          APP_VER="${{ steps.ver.outputs.name }}" APP_BLD="${{ steps.ver.outputs.build }}" python3 - <<'EOF'
           import hashlib, json, os
+          ver = os.environ['APP_VER']
+          bld = int(os.environ['APP_BLD'])
           def entry(fname):
               p = os.path.join('release-assets', fname)
               h = hashlib.sha256(open(p, 'rb').read()).hexdigest()
-              return {'version': '0.2.0', 'build': 19, 'file': fname, 'sha256': h, 'size': os.path.getsize(p)}
+              return {'version': ver, 'build': bld, 'file': fname, 'sha256': h, 'size': os.path.getsize(p)}
           meta = {
               'windows': entry('audiobooks-windows.zip'),
               'android': entry('audiobooks-android-debug.apk'),
@@ -101,14 +147,20 @@ jobs:
           open('release-assets/latest.json', 'w').write(json.dumps(meta, indent=2))
           EOF
 
-      - name: Upload assets to v0.2.0 release
+      - name: Create/update GitHub release with assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! gh release view v0.2.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create v0.2.0 --repo "${{ github.repository }}" --title "Audiobooks Player v0.2.0" --notes "Windows release ZIP (Explorer-compatible) and Android debug APK."
+          TAG="${{ steps.ver.outputs.tag }}"
+          NAME="${{ steps.ver.outputs.name }}"
+          BUILD="${{ steps.ver.outputs.build }}"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "Audiobooks Player $TAG" \
+              --notes "Windows release ZIP (Explorer-compatible, self-update enabled) and Android debug APK (build $BUILD)."
           fi
-          gh release upload v0.2.0 \
+          gh release upload "$TAG" \
             release-assets/audiobooks-windows.zip \
             release-assets/audiobooks-android-debug.apk \
             release-assets/latest.json \

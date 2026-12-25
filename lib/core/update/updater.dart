@@ -4,11 +4,38 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../session.dart';
 import 'update_source.dart';
 import 'windows_install.dart';
+
+const githubUpdateTokenKey = 'github_update_token';
+
+/// Reads/writes an optional GitHub token used when checking updates from a
+/// private repository.
+final githubUpdateTokenProvider = FutureProvider<String?>((ref) async {
+  const storage = FlutterSecureStorage();
+  try {
+    final token = await storage.read(key: githubUpdateTokenKey);
+    return (token == null || token.trim().isEmpty) ? null : token.trim();
+  } catch (_) {
+    return null;
+  }
+});
+
+Future<void> saveGitHubUpdateToken(WidgetRef ref, String token) async {
+  const storage = FlutterSecureStorage();
+  final cleaned = token.trim();
+  if (cleaned.isEmpty) {
+    await storage.delete(key: githubUpdateTokenKey);
+  } else {
+    await storage.write(key: githubUpdateTokenKey, value: cleaned);
+  }
+  ref.invalidate(githubUpdateTokenProvider);
+  ref.invalidate(updatePlatformProvider);
+}
 
 enum UpdateStep { idle, checking, upToDate, available, copying, installing }
 
@@ -56,11 +83,12 @@ const _android = MethodChannel('audiobooks/update');
 /// Null for copies that cannot update themselves, such as development builds.
 final updatePlatformProvider = Provider<UpdatePlatform?>((ref) {
   if (appBuild == 0 || updateAddress.isEmpty) return null;
+  final token = ref.watch(githubUpdateTokenProvider).value;
   if (Platform.isAndroid) {
     return UpdatePlatform(
       name: 'android',
       build: appBuild,
-      source: UpdateSource(updateAddress),
+      source: UpdateSource(updateAddress, githubToken: token),
       // Android then asks for confirmation and restarts the app itself.
       install: (file) =>
           _android.invokeMethod<void>('install', {'path': file.path}),
@@ -71,7 +99,7 @@ final updatePlatformProvider = Provider<UpdatePlatform?>((ref) {
   return UpdatePlatform(
     name: 'windows',
     build: appBuild,
-    source: UpdateSource(updateAddress),
+    source: UpdateSource(updateAddress, githubToken: token),
     install: (file) async {
       await install.begin(file);
       // Close the database properly before the new version takes over.

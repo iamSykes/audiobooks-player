@@ -70,9 +70,69 @@ class UpdateSection extends ConsumerWidget {
               onPressed: s.busy ? null : updater.check,
               child: const Text('Check for updates'),
             ),
+            TextButton(
+              onPressed: () => _editToken(context, ref),
+              child: Text(
+                ref.watch(githubUpdateTokenProvider).value == null
+                    ? 'Private repo token'
+                    : 'Update token',
+              ),
+            ),
           ],
         ),
       ],
     );
+  }
+
+  Future<void> _editToken(BuildContext context, WidgetRef ref) async {
+    final controller = TextEditingController();
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('GitHub token (optional)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Only needed while your GitHub repository is private. Leave '
+              'blank to clear it.',
+            ),
+            const SizedBox(height: Space.s3),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Read-only GitHub token',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved == null) return;
+    await saveGitHubUpdateToken(ref, saved);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved.trim().isEmpty
+                ? 'GitHub token cleared'
+                : 'GitHub token saved securely',
+          ),
+        ),
+      );
+    }
   }
 }
