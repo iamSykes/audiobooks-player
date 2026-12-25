@@ -118,6 +118,24 @@ class Updater extends Notifier<UpdateState> {
     return const UpdateState();
   }
 
+  Future<UpdateSource> _sourceFor(UpdatePlatform platform) async {
+    // Tests inject a mock UpdatePlatform with a custom address; leave it intact.
+    if (platform.source.base.host != 'github.com' ||
+        platform.source.githubToken != null) {
+      return platform.source;
+    }
+    try {
+      final token = await ref.read(githubUpdateTokenProvider.future);
+      if (token != null && token.isNotEmpty) {
+        return UpdateSource(
+          platform.source.base.toString(),
+          githubToken: token,
+        );
+      }
+    } catch (_) {}
+    return platform.source;
+  }
+
   /// With [quiet], problems are not shown: there may be no connection.
   Future<void> check({bool quiet = false}) async {
     final platform = ref.read(updatePlatformProvider);
@@ -125,8 +143,10 @@ class Updater extends Notifier<UpdateState> {
     state = const UpdateState(step: UpdateStep.checking);
     UpdateState next;
     try {
+      final source = await _sourceFor(platform);
+      if (!ref.mounted) return;
       final info = UpdateInfo.parse(
-        await platform.source.readList(),
+        await source.readList(),
         platform.name,
       );
       next = info != null && info.build > platform.build
@@ -151,8 +171,10 @@ class Updater extends Notifier<UpdateState> {
     try {
       if (await folder.exists()) await folder.delete(recursive: true);
       final file = File(p.join(folder.path, info.file));
+      final source = await _sourceFor(platform);
+      if (!ref.mounted) return;
       var shown = 0.0;
-      await fetchUpdate(platform.source, info, file, (done) {
+      await fetchUpdate(source, info, file, (done) {
         if (done - shown < 0.01 || !ref.mounted) return;
         shown = done;
         state = at(UpdateStep.copying, progress: done);

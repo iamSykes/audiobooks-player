@@ -104,6 +104,12 @@ class UpdateSource {
       );
       final response = await request.close();
       if (response.statusCode != 200) {
+        if (response.statusCode == 404 && base.host == 'github.com') {
+          throw const UpdateException(
+            "GitHub returned HTTP 404. If this repository is private, tap "
+            "'Private repo token' below and add a read-only token (Contents: Read).",
+          );
+        }
         throw UpdateException(
           'There is no update at ${base.host} (HTTP ${response.statusCode}).',
         );
@@ -130,6 +136,7 @@ class UpdateSource {
       );
       metaReq.headers.set('Authorization', 'Bearer $token');
       metaReq.headers.set('Accept', 'application/vnd.github+json');
+      metaReq.headers.set('X-GitHub-Api-Version', '2022-11-28');
       metaReq.headers.set('User-Agent', 'Audiobooks-Player');
       final metaRes = await metaReq.close();
       if (metaRes.statusCode == 401 || metaRes.statusCode == 403) {

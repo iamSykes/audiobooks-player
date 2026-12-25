@@ -95,8 +95,9 @@ class UpdateSection extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Only needed while your GitHub repository is private. Leave '
-              'blank to clear it.',
+              'Only needed while your GitHub repository is private. Create a '
+              'fine-grained Personal Access Token with Contents: Read access '
+              'to audiobooks-player. Leave blank to clear it.',
             ),
             const SizedBox(height: Space.s3),
             TextField(
@@ -129,10 +130,13 @@ class UpdateSection extends ConsumerWidget {
           content: Text(
             saved.trim().isEmpty
                 ? 'GitHub token cleared'
-                : 'GitHub token saved securely',
+                : 'GitHub token saved securely. Checking for updates…',
           ),
         ),
       );
+      if (saved.trim().isNotEmpty) {
+        await ref.read(updaterProvider.notifier).check();
+      }
     }
   }
 }
