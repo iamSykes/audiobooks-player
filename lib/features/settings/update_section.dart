@@ -31,8 +31,6 @@ class UpdateSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(version, style: context.type.callout),
-        const SizedBox(height: Space.s1),
-        Text('Updates come from GitHub.', style: quiet),
         const SizedBox(height: Space.s2),
         Semantics(
           liveRegion: true,

@@ -135,6 +135,7 @@ class ProgressSync {
         await _sendProgress(p, remote[p.itemId]);
       }
     }
+    await _sendHides();
     await _sendBookmarks();
     for (final change in await planned.unsent()) {
       if (_disposed) return false;
@@ -295,6 +296,34 @@ class ProgressSync {
       final reason = _refusal(e);
       if (reason == null) rethrow;
       await store.progressRefused(p.itemId, reason, now);
+    }
+  }
+
+  /// Hides or restores a book on Continue Listening locally and syncs it.
+  Future<void> hideFromContinue(
+    String itemId, {
+    required bool hidden,
+  }) async {
+    await load();
+    await store.setHidden(itemId, hidden: hidden, now: now);
+    unawaited(push());
+  }
+
+  Future<void> _sendHides() async {
+    for (final o in await store.unsentHides()) {
+      if (_disposed) return;
+      final j = jsonDecode(o.payload) as Json;
+      final item = j['item'] as String;
+      final hidden = j['hidden'] == true;
+      try {
+        await _client.setProgress(item, {'hideFromContinueListening': hidden});
+        if (_disposed) return;
+        await store.hideSent(o);
+      } on ApiException catch (e) {
+        final reason = _refusal(e);
+        if (reason == null) rethrow;
+        await store.bookmarkRefused(o, reason);
+      }
     }
   }
 

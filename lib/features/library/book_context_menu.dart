@@ -8,6 +8,7 @@ import '../../core/session.dart';
 import '../../design/theme.dart';
 import 'library_queries.dart';
 import 'library_screen.dart' show openBook;
+import 'shelf_actions.dart';
 
 /// Shows a quick-action context menu for [book] at [globalPosition] (on
 /// desktop right-click or mobile long-press).
@@ -77,6 +78,15 @@ Future<void> showBookContextMenu(
           ),
         ),
       ),
+      const PopupMenuItem(
+        value: 'shelf',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Symbols.library_add_rounded),
+          title: Text('Add to shelf or collection…'),
+        ),
+      ),
       PopupMenuItem(
         value: 'download',
         child: ListTile(
@@ -129,6 +139,18 @@ Future<void> showBookContextMenu(
             : store.add(item.libraryId, book.id, now),
       );
       unawaited(session.progress.push());
+    case 'shelf':
+      final item = await (session.db.select(
+        session.db.item,
+      )..where((i) => i.id.equals(book.id))).getSingleOrNull();
+      if (item == null || !context.mounted) return;
+      await showAddToShelfSheet(
+        context,
+        ref,
+        itemId: book.id,
+        libraryId: item.libraryId,
+        title: book.title,
+      );
     case 'download':
       if (book.downloaded) {
         await session.downloads.remove(book.id);

@@ -294,6 +294,47 @@ class AbsClient {
     data: {'description': description},
   );
 
+  /// Deletes a user playlist on the server.
+  Future<void> deletePlaylist(String id) =>
+      _send('DELETE', '/api/playlists/${_id(id)}');
+
+  /// Creates a collection on the server and returns its id.
+  Future<String> createCollection(
+    String libraryId,
+    String name,
+    List<String> itemIds, {
+    String? description,
+  }) async =>
+      _map(
+            await _send(
+              'POST',
+              '/api/collections',
+              data: {
+                'libraryId': libraryId,
+                'name': name,
+                if (description != null && description.isNotEmpty)
+                  'description': description,
+                'books': itemIds,
+              },
+            ),
+          )['id']
+          as String;
+
+  Future<void> addToCollection(String id, List<String> itemIds) => _send(
+    'POST',
+    '/api/collections/${_id(id)}/batch/add',
+    data: {'books': itemIds},
+  );
+
+  Future<void> removeFromCollection(String id, List<String> itemIds) => _send(
+    'POST',
+    '/api/collections/${_id(id)}/batch/remove',
+    data: {'books': itemIds},
+  );
+
+  Future<void> deleteCollection(String id) =>
+      _send('DELETE', '/api/collections/${_id(id)}');
+
   /// Time listened in total and per day.
   Future<Json> listeningStats() async =>
       _map(await _send('GET', '/api/me/listening-stats'));

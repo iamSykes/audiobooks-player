@@ -15,6 +15,8 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart' show OfflineLabel, openBook;
+import '../library/shelf_actions.dart';
+import '../library/shelf_screen.dart';
 import 'listening_goals.dart';
 import 'note_sheet.dart';
 import 'profile_header.dart';
@@ -171,6 +173,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             SliverPadding(
               padding: side.copyWith(top: Space.s6),
+              sliver: const SliverToBoxAdapter(child: _ShelvesSection()),
+            ),
+            SliverPadding(
+              padding: side.copyWith(top: Space.s6),
               sliver: SliverToBoxAdapter(
                 child: ListeningGoalsCard(completedCount: stats?.completed ?? 0),
               ),
@@ -259,11 +265,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               key: ValueKey(books[i].id),
               shelf: _shelf,
               trailing: _shelf == PersonalShelf.current
-                  ? IconButton(
-                      tooltip: 'Resume ${books[i].title}',
-                      onPressed: () =>
-                          unawaited(session.player.open(books[i].id)),
-                      icon: const Icon(Symbols.play_arrow_rounded, fill: 1),
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Resume ${books[i].title}',
+                          onPressed: () =>
+                              unawaited(session.player.open(books[i].id)),
+                          icon: const Icon(Symbols.play_arrow_rounded, fill: 1),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: 'More for ${books[i].title}',
+                          color: context.colors.raised,
+                          icon: const Icon(
+                            Symbols.more_horiz_rounded,
+                            size: 20,
+                          ),
+                          onSelected: (_) => removeFromContinueListening(
+                            context,
+                            session,
+                            books[i].id,
+                            books[i].title,
+                          ),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'remove',
+                              child: Text('Remove from Continue Listening'),
+                            ),
+                          ],
+                        ),
+                      ],
                     )
                   : IconButton(
                       tooltip: 'Rating and note',
@@ -723,6 +754,91 @@ class _Row extends StatelessWidget {
           trailing,
         ],
       ),
+    );
+  }
+}
+
+/// Manages user shelves (playlists) and server collections from Profile.
+class _ShelvesSection extends ConsumerWidget {
+  const _ShelvesSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final shelves = ref.watch(shelvesListProvider).value ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Shelves & Collections',
+                style: context.type.title2,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => unawaited(showCreateShelfDialog(context, ref)),
+              icon: const Icon(Symbols.add_rounded, size: 18),
+              label: const Text('New'),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.s2),
+        if (shelves.isEmpty)
+          Text(
+            'Create a shelf or collection to organize your audiobooks.',
+            style: context.type.callout.copyWith(
+              color: context.colors.textSecondary,
+            ),
+          )
+        else
+          for (final shelf in shelves)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.s2),
+              child: Material(
+                color: context.colors.fill,
+                borderRadius: BorderRadius.circular(Corner.card),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(Corner.card),
+                  ),
+                leading: Icon(
+                  shelf.kind == 'collection'
+                      ? Symbols.collections_bookmark_rounded
+                      : Symbols.queue_music_rounded,
+                  color: context.colors.accent,
+                ),
+                title: Text(
+                  shelf.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  shelf.kind == 'collection' ? 'Collection' : 'Shelf',
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+                trailing: IconButton(
+                  tooltip: 'Delete ${shelf.name}',
+                  onPressed: () =>
+                      unawaited(confirmDeleteShelf(context, ref, shelf)),
+                  icon: Icon(
+                    Symbols.delete_outline_rounded,
+                    size: 20,
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ShelfScreen(shelf: shelf),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 }

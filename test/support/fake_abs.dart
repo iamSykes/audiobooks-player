@@ -97,6 +97,11 @@ class FakeAbs {
     }
     final playlist = playlists.where((p) => p['id'] == id).firstOrNull;
     if (playlist == null) return (404, null);
+    if (method == 'DELETE') {
+      playlists.remove(playlist);
+      emit('playlist_removed', playlist);
+      return (200, null);
+    }
     final old = _bookIds(playlist['items']);
     if (action != null && ids.isEmpty) return (400, null);
     if (action == null && ids.isEmpty) {
@@ -116,6 +121,50 @@ class FakeAbs {
     if (next.isEmpty) playlists.remove(playlist);
     emit(next.isEmpty ? 'playlist_removed' : 'playlist_updated', playlist);
     return (200, playlist);
+  }
+
+  (int, Object?) _collection(
+    String method,
+    String? id,
+    String? action,
+    Json body,
+  ) {
+    final ids = [
+      for (final b in (body['books'] as List? ?? const []))
+        if (b is String) b,
+    ];
+    if (id == null && method == 'POST') {
+      if ('${body['name'] ?? ''}'.isEmpty) return (400, null);
+      final c = <String, dynamic>{
+        'id': 'collection-${requests.length}',
+        'name': body['name'],
+        'libraryId': body['libraryId'],
+        'description': body['description'],
+        'books': [for (final bid in ids) {'id': bid}],
+      };
+      collections.add(c);
+      emit('collection_added', c);
+      return (200, c);
+    }
+    final col = collections.where((c) => c['id'] == id).firstOrNull;
+    if (col == null) return (404, null);
+    if (method == 'DELETE') {
+      collections.remove(col);
+      emit('collection_removed', col);
+      return (200, null);
+    }
+    final old = [
+      for (final b in (col['books'] as List? ?? const []))
+        if (b is Json && b['id'] is String) b['id'] as String,
+    ];
+    final next = switch (action) {
+      'batch/add' => {...old, ...ids}.toList(),
+      'batch/remove' => [...old]..removeWhere(ids.contains),
+      _ => old,
+    };
+    col['books'] = [for (final bid in next) {'id': bid}];
+    emit('collection_updated', col);
+    return (200, col);
   }
 
   Json get _stats {
@@ -629,6 +678,12 @@ class FakeAbs {
     ).firstMatch(path);
     if (playlist != null && method != 'GET') {
       return _playlist(method, playlist[1], playlist[2], body);
+    }
+    final collection = RegExp(
+      r'^/api/collections(?:/([^/]+)(?:/(batch/add|batch/remove))?)?$',
+    ).firstMatch(path);
+    if (collection != null && method != 'GET') {
+      return _collection(method, collection[1], collection[2], body);
     }
     if (path == '/api/session/local-all') {
       return (

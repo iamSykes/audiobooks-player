@@ -439,6 +439,72 @@ class LibraryStore {
     ], DateTime.now().millisecondsSinceEpoch);
   });
 
+  Future<void> upsertShelf({
+    required String id,
+    required String kind,
+    required String libraryId,
+    required String name,
+    String? description,
+    List<String> itemIds = const [],
+    int? updatedAt,
+  }) => db.transaction(() async {
+    await db
+        .into(db.shelf)
+        .insertOnConflictUpdate(
+          ShelfCompanion.insert(
+            id: id,
+            kind: kind,
+            libraryId: libraryId,
+            name: name,
+            description: Value(description),
+            updatedAt: Value(updatedAt),
+          ),
+        );
+    await (db.delete(db.shelfItem)..where((si) => si.shelfId.equals(id))).go();
+    for (final (n, itemId) in itemIds.indexed) {
+      await db
+          .into(db.shelfItem)
+          .insert(
+            ShelfItemCompanion.insert(shelfId: id, itemId: itemId, position: n),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+  });
+
+  Future<void> deleteShelfLocal(String id) =>
+      (db.delete(db.shelf)..where((s) => s.id.equals(id))).go();
+
+  Future<void> addShelfItemsLocal(String shelfId, List<String> itemIds) =>
+      db.transaction(() async {
+        final existing =
+            await (db.select(db.shelfItem)
+                  ..where((si) => si.shelfId.equals(shelfId))
+                  ..orderBy([(si) => OrderingTerm.desc(si.position)]))
+                .get();
+        final have = {for (final r in existing) r.itemId};
+        var pos = existing.isEmpty ? 0 : existing.first.position + 1;
+        for (final itemId in itemIds) {
+          if (have.contains(itemId)) continue;
+          await db
+              .into(db.shelfItem)
+              .insert(
+                ShelfItemCompanion.insert(
+                  shelfId: shelfId,
+                  itemId: itemId,
+                  position: pos++,
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+      });
+
+  Future<void> removeShelfItemLocal(String shelfId, String itemId) =>
+      (db.delete(db.shelfItem)
+            ..where(
+              (si) => si.shelfId.equals(shelfId) & si.itemId.equals(itemId),
+            ))
+          .go();
+
   /// Stores all progress and bookmarks from the server's user object.
   ///
   /// The answer may be older than what was agreed with the server since it was

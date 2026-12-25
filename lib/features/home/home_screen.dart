@@ -11,6 +11,7 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart';
+import '../library/shelf_actions.dart';
 import '../player/mini_player.dart' show playerProvider;
 import '../player/player_controls.dart';
 import '../profile/profile_queries.dart';
@@ -263,8 +264,30 @@ class _ContinueCard extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.only(right: Space.s3),
-              child: BookPlayButton(book.id, book.title),
+              padding: const EdgeInsets.only(right: Space.s2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  BookPlayButton(book.id, book.title),
+                  PopupMenuButton<String>(
+                    tooltip: 'More for ${book.title}',
+                    color: context.colors.raised,
+                    icon: const Icon(Symbols.more_horiz_rounded, size: 20),
+                    onSelected: (_) => removeFromContinueListening(
+                      context,
+                      session,
+                      book.id,
+                      book.title,
+                    ),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text('Remove from Continue Listening'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -409,6 +432,31 @@ class _HeroResumeCard extends ConsumerWidget {
                       ),
                     ],
                   ),
+                ),
+              ),
+              Positioned(
+                top: Space.s2,
+                right: Space.s2,
+                child: PopupMenuButton<String>(
+                  tooltip: 'More for ${book.title}',
+                  color: context.colors.raised,
+                  icon: const Icon(
+                    Symbols.more_horiz_rounded,
+                    color: Colors.white70,
+                    size: 20,
+                  ),
+                  onSelected: (_) => removeFromContinueListening(
+                    context,
+                    session,
+                    book.id,
+                    book.title,
+                  ),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'remove',
+                      child: Text('Remove from Continue Listening'),
+                    ),
+                  ],
                 ),
               ),
             ],

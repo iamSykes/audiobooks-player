@@ -333,7 +333,8 @@ void main() {
       tester,
       until: find.textContaining('0.2.0 (build 5) is ready'),
     );
-    expect(find.text('Updates come from GitHub.'), findsOneWidget);
+    expect(find.text('Updates come from GitHub.'), findsNothing);
+    expect(find.textContaining('GitHub'), findsNothing);
     expect(find.textContaining('source'), findsNothing);
     await picture(tester, 'desktop-update');
     await tester.tap(find.text('Update and restart'));

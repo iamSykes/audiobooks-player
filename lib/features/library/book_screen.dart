@@ -22,6 +22,7 @@ import '../player/mini_player.dart';
 import 'cover.dart';
 import 'library_queries.dart';
 import 'related_books.dart';
+import 'shelf_actions.dart';
 import '../profile/profile_queries.dart';
 
 final _companionFilesProvider = FutureProvider.autoDispose
@@ -431,11 +432,52 @@ class _Actions extends StatelessWidget {
             child: Text(finished ? 'Mark as not finished' : 'Mark as finished'),
           ),
           if (!finished) _PlanButton(item),
+          _AddToShelfButton(item),
+          if (started && !(progress?.hidden ?? false))
+            _RemoveFromContinueButton(item),
           DownloadButton(item.id, label: true),
         ],
       );
     },
   );
+}
+
+class _AddToShelfButton extends ConsumerWidget {
+  const _AddToShelfButton(this.item);
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TextButton.icon(
+    onPressed: () => unawaited(
+      showAddToShelfSheet(
+        context,
+        ref,
+        itemId: item.id,
+        libraryId: item.libraryId,
+        title: item.title,
+      ),
+    ),
+    icon: const Icon(Symbols.library_add_rounded, size: 20),
+    label: const Text('Add to shelf'),
+  );
+}
+
+class _RemoveFromContinueButton extends ConsumerWidget {
+  const _RemoveFromContinueButton(this.item);
+  final ItemRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    if (session == null) return const SizedBox.shrink();
+    return TextButton.icon(
+      onPressed: () => unawaited(
+        removeFromContinueListening(context, session, item.id, item.title),
+      ),
+      icon: const Icon(Symbols.visibility_off_rounded, size: 18),
+      label: const Text('Remove from Continue'),
+    );
+  }
 }
 
 class _PlanButton extends ConsumerWidget {

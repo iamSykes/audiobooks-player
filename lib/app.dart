@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'features/downloads/downloads_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/library/library_queries.dart';
 import 'features/library/library_screen.dart';
+import 'features/library/shelf_actions.dart';
 import 'features/library/shelf_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player_keys.dart';
@@ -442,7 +444,6 @@ class _SidebarShelves extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final shelves = ref.watch(shelvesListProvider).value ?? const [];
-    if (shelves.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: Space.s4),
       child: Column(
@@ -452,39 +453,69 @@ class _SidebarShelves extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(
               Space.s3,
               0,
-              Space.s3,
-              Space.s2,
+              Space.s1,
+              Space.s1,
             ),
-            child: Text(
-              'Shelves & Collections',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.type.caption.copyWith(
-                color: context.colors.textTertiary,
-                fontWeight: FontWeight.w600,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Shelves & Collections',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.caption.copyWith(
+                      color: context.colors.textTertiary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'New shelf or collection',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  onPressed: () =>
+                      unawaited(showCreateShelfDialog(context, ref)),
+                  icon: Icon(
+                    Symbols.add_rounded,
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
-            child: ListView.builder(
-              itemCount: shelves.length,
-              itemBuilder: (context, i) {
-                final shelf = shelves[i];
-                return _SideItem(
-                  icon: shelf.kind == 'collection'
-                      ? Symbols.collections_bookmark_rounded
-                      : Symbols.queue_music_rounded,
-                  label: shelf.name,
-                  showLabel: true,
-                  selected: false,
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ShelfScreen(shelf: shelf),
+            child: shelves.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Space.s3,
+                      vertical: Space.s1,
                     ),
+                    child: Text(
+                      'No shelves yet',
+                      style: context.type.caption.copyWith(
+                        color: context.colors.textTertiary,
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: shelves.length,
+                    itemBuilder: (context, i) {
+                      final shelf = shelves[i];
+                      return _SideItem(
+                        icon: shelf.kind == 'collection'
+                            ? Symbols.collections_bookmark_rounded
+                            : Symbols.queue_music_rounded,
+                        label: shelf.name,
+                        showLabel: true,
+                        selected: false,
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ShelfScreen(shelf: shelf),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ],
       ),

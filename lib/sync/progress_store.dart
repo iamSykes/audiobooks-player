@@ -171,6 +171,39 @@ class ProgressStore {
     await db.into(db.progress).insert(row, onConflict: DoUpdate((_) => row));
   });
 
+  /// Hides or restores a book on Continue Listening, queuing a sync update.
+  Future<void> setHidden(
+    String itemId, {
+    required bool hidden,
+    required int now,
+  }) => db.transaction(() async {
+    final old = await progress(itemId);
+    if (old != null) {
+      await (db.update(db.progress)..where((p) => p.itemId.equals(itemId)))
+          .write(ProgressCompanion(hidden: Value(hidden)));
+    }
+    await db
+        .into(db.outbox)
+        .insert(
+          OutboxCompanion.insert(
+            entityKey: 'hide:$itemId',
+            kind: 'progress.hide',
+            payload: jsonEncode({'item': itemId, 'hidden': hidden}),
+            createdAt: now,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+  });
+
+  Future<List<OutboxRow>> unsentHides() =>
+      (db.select(db.outbox)
+            ..where((o) => o.kind.equals('progress.hide') & o.lastError.isNull())
+            ..orderBy([(o) => OrderingTerm(expression: o.seq)]))
+          .get();
+
+  Future<void> hideSent(OutboxRow sent) =>
+      (db.delete(db.outbox)..where((o) => o.seq.equals(sent.seq))).go();
+
   Future<List<ProgressRow>> unsentProgress() async {
     final rows = await db
         .customSelect(

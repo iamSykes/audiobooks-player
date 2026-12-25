@@ -241,4 +241,35 @@ void main() {
     expect(server.progressOf('a')!['currentTime'], 8060);
     expect((await store.progress('a'))!.dirty, isFalse);
   });
+
+  test('removing from Continue Listening hides locally and syncs', () async {
+    await listen('a', 1200);
+    expect(await sync.push(), isTrue);
+    expect((await store.progress('a'))!.hidden, isFalse);
+
+    await sync.hideFromContinue('a', hidden: true);
+    expect((await store.progress('a'))!.hidden, isTrue);
+    expect(await sync.push(), isTrue);
+    expect(server.progressOf('a')!['hideFromContinueListening'], isTrue);
+
+    await sync.hideFromContinue('a', hidden: false);
+    expect((await store.progress('a'))!.hidden, isFalse);
+    expect(await sync.push(), isTrue);
+    expect(server.progressOf('a')!['hideFromContinueListening'], isFalse);
+  });
+
+  test('creates, updates, and deletes playlists and collections', () async {
+    final pid = await client.createPlaylist('lib1', 'Roadtrip', ['a']);
+    expect(server.playlists.any((p) => p['id'] == pid), isTrue);
+    await client.addToPlaylist(pid, ['b']);
+    await client.deletePlaylist(pid);
+    expect(server.playlists.any((p) => p['id'] == pid), isFalse);
+
+    final cid = await client.createCollection('lib1', 'Favorites', ['a']);
+    expect(server.collections.any((c) => c['id'] == cid), isTrue);
+    await client.addToCollection(cid, ['b']);
+    await client.removeFromCollection(cid, ['a']);
+    await client.deleteCollection(cid);
+    expect(server.collections.any((c) => c['id'] == cid), isFalse);
+  });
 }
