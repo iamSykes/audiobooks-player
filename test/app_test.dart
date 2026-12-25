@@ -385,9 +385,12 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Open player, Dune'));
     await settle(tester, until: find.byTooltip('Close player'));
     await picture(tester, 'desktop-player');
-    // The lists are below the window until someone scrolls or asks for them.
+    // Wide windows open with the collapsible chapters/bookmarks side panel.
     final tabs = find.text('Bookmarks');
     bool seen() => tabs.hitTestable().evaluate().isNotEmpty;
+    expect(seen(), isTrue);
+    await tester.tap(find.byTooltip('Hide chapters panel'));
+    await settle(tester);
     expect(seen(), isFalse);
     final mouse = TestPointer(1, ui.PointerDeviceKind.mouse)
       ..hover(const Offset(400, 400));
@@ -417,12 +420,12 @@ void main() {
     await settle(tester);
     await tester.tap(find.byTooltip('Chapters and bookmarks'));
     await settle(tester);
-    expect(find.text('Chapter 12').hitTestable(), findsOneWidget);
+    expect(find.text('Chapter 12').hitTestable(), findsWidgets);
     await picture(tester, 'desktop-player-chapters');
     await tester.tap(tabs.hitTestable());
     await settle(tester, until: find.textContaining('5:51:00'));
     expect(server.bookmarks.single['time'], 21060);
-    await tester.tap(find.byTooltip('Chapters and bookmarks'));
+    await tester.tap(find.text('Chapters').hitTestable());
     await settle(tester, until: find.text('Chapter 13'));
     await tester.tap(find.text('Chapter 13').last);
     await settle(tester, until: find.textContaining('Back to'));

@@ -43,17 +43,65 @@ class PlayButton extends StatelessWidget {
                 padding: EdgeInsets.all(size * 0.3),
                 child: CircularProgressIndicator(strokeWidth: 3, color: front),
               )
-            : Icon(
-                player.playing
-                    ? Symbols.pause_rounded
-                    : Symbols.play_arrow_rounded,
-                fill: 1,
+            : _MorphPlayPauseIcon(
+                playing: player.playing,
                 size: size * 0.55,
                 color: front,
               ),
       ),
     );
   }
+}
+
+class _MorphPlayPauseIcon extends StatefulWidget {
+  const _MorphPlayPauseIcon({
+    required this.playing,
+    required this.size,
+    required this.color,
+  });
+
+  final bool playing;
+  final double size;
+  final Color color;
+
+  @override
+  State<_MorphPlayPauseIcon> createState() => _MorphPlayPauseIconState();
+}
+
+class _MorphPlayPauseIconState extends State<_MorphPlayPauseIcon>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: widget.playing ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(_MorphPlayPauseIcon old) {
+    super.didUpdateWidget(old);
+    if (old.playing == widget.playing) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = widget.playing ? 1 : 0;
+    } else if (widget.playing) {
+      unawaited(_controller.forward());
+    } else {
+      unawaited(_controller.reverse());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedIcon(
+    icon: AnimatedIcons.play_pause,
+    progress: _controller,
+    size: widget.size,
+    color: widget.color,
+  );
 }
 
 /// Plays or pauses one book in a list, whatever else is loaded.
@@ -651,9 +699,11 @@ class ChapterScrubber extends StatefulWidget {
 
 class _ChapterScrubberState extends State<ChapterScrubber> {
   double? _dragging;
+  double _rate = 1.0;
   int _chapter = 0;
   // 0 = book left, 1 = chapter left, 2 = elapsed in book.
   int _displayMode = 0;
+  List<int> _bookmarkTimes = const [];
 
   @override
   Widget build(BuildContext context) {
@@ -667,6 +717,7 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
         final length = math.max(0.1, chapter.endS - chapter.startS);
         final pos = _dragging ?? position;
         final at = (pos - chapter.startS).clamp(0.0, length);
+        final fraction = (at / length).clamp(0.0, 1.0);
         void step(double seconds) => unawaited(player.skip(seconds));
         final centerLabel = switch (_displayMode) {
           1 => '${formatDurationLeft(length - at, player.speed)} in ch.',
@@ -693,12 +744,23 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                   final width = box.maxWidth;
                   double from(double x) =>
                       chapter.startS + (x / width).clamp(0.0, 1.0) * length;
+                  final thumbSize = _dragging == null ? 12.0 : 18.0;
+                  final thumbX = (fraction * width).clamp(
+                    thumbSize / 2,
+                    math.max(thumbSize / 2, width - thumbSize / 2),
+                  );
+                  final bubbleWidth = _rate < 1 ? 104.0 : 68.0;
+                  final bubbleLeft = (thumbX - bubbleWidth / 2).clamp(
+                    0.0,
+                    math.max(0.0, width - bubbleWidth),
+                  );
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapUp: (d) =>
                         player.seek(from(d.localPosition.dx), undoable: true),
                     onHorizontalDragStart: (d) => setState(() {
                       _chapter = player.chapter;
+                      _rate = 1.0;
                       _dragging = from(d.localPosition.dx);
                     }),
                     onHorizontalDragUpdate: (d) => setState(() {
@@ -708,68 +770,148 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                           : away > 80
                           ? 0.5
                           : 1.0;
-                      _dragging =
-                          (_dragging! + d.delta.dx / width * length * rate)
-                              .clamp(chapter.startS, chapter.endS);
+                      final prev = _dragging!;
+                      final next = (prev + d.delta.dx / width * length * rate)
+                          .clamp(chapter.startS, chapter.endS);
+                      final crossed = _bookmarkTimes.any(
+                        (t) =>
+                            (prev < t && next >= t) || (prev > t && next <= t),
+                      );
+                      if (crossed) unawaited(HapticFeedback.selectionClick());
+                      _rate = rate;
+                      _dragging = next;
                     }),
                     onHorizontalDragEnd: (_) {
                       final to = _dragging!;
-                      setState(() => _dragging = null);
+                      setState(() {
+                        _dragging = null;
+                        _rate = 1.0;
+                      });
                       unawaited(player.seek(to, undoable: true));
                     },
-                    onHorizontalDragCancel: () =>
-                        setState(() => _dragging = null),
+                    onHorizontalDragCancel: () => setState(() {
+                      _dragging = null;
+                      _rate = 1.0;
+                    }),
                     child: SizedBox(
-                      height: 36,
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          height: _dragging == null ? 6 : 10,
-                          width: double.infinity,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: const Color(0x40FFFFFF),
-                            borderRadius: BorderRadius.circular(Corner.pill),
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              FractionallySizedBox(
-                                alignment: Alignment.centerLeft,
-                                widthFactor: at / length,
-                                child: const ColoredBox(color: Colors.white),
-                              ),
-                              StreamBuilder(
-                                stream: player.sync.store.watchBookmarks(
-                                  book.item.id,
+                      height: _dragging == null ? 36 : 56,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          if (_dragging != null)
+                            Positioned(
+                              top: -4,
+                              left: bubbleLeft.toDouble(),
+                              width: bubbleWidth,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
                                 ),
-                                builder: (context, snapshot) {
-                                  final marks = snapshot.data ?? const [];
-                                  return Stack(
-                                    children: [
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE6141820),
+                                  borderRadius: BorderRadius.circular(
+                                    Corner.pill,
+                                  ),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: Text(
+                                  _rate < 1
+                                      ? '${formatClock(at)} · ${_rate == 0.25 ? '¼×' : '½×'}'
+                                      : formatClock(at),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: _digits,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            height: _dragging == null ? 6 : 9,
+                            width: double.infinity,
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: const Color(0x40FFFFFF),
+                              borderRadius: BorderRadius.circular(Corner.pill),
+                            ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (player.waiting)
+                                  const LinearProgressIndicator(
+                                    backgroundColor: Colors.transparent,
+                                    color: Color(0x33FFFFFF),
+                                  ),
+                                FractionallySizedBox(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: fraction,
+                                  child: const ColoredBox(color: Colors.white),
+                                ),
+                                StreamBuilder(
+                                  stream: player.sync.store.watchBookmarks(
+                                    book.item.id,
+                                  ),
+                                  builder: (context, snapshot) {
+                                    final marks = snapshot.data ?? const [];
+                                    _bookmarkTimes = [
                                       for (final bm in marks)
                                         if (bm.timeS >= chapter.startS &&
                                             bm.timeS <= chapter.endS)
-                                          Positioned(
-                                            left:
-                                                (((bm.timeS - chapter.startS) /
-                                                            length) *
-                                                        width)
-                                                    .clamp(0.0, width - 3),
-                                            top: 0,
-                                            bottom: 0,
-                                            child: Container(
-                                              width: 3,
-                                              color: const Color(0xFFFFD166),
+                                          bm.timeS,
+                                    ];
+                                    return Stack(
+                                      children: [
+                                        for (final bm in marks)
+                                          if (bm.timeS >= chapter.startS &&
+                                              bm.timeS <= chapter.endS)
+                                            Positioned(
+                                              left:
+                                                  (((bm.timeS -
+                                                                  chapter
+                                                                      .startS) /
+                                                              length) *
+                                                          width)
+                                                      .clamp(0.0, width - 3),
+                                              top: 0,
+                                              bottom: 0,
+                                              child: Container(
+                                                width: 3,
+                                                color: const Color(0xFFFFD166),
+                                              ),
                                             ),
-                                          ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ],
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                          Positioned(
+                            left: thumbX - thumbSize / 2,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              width: thumbSize,
+                              height: thumbSize,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.white.withValues(
+                                      alpha: _dragging == null ? 0.35 : 0.65,
+                                    ),
+                                    blurRadius: _dragging == null ? 6 : 12,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   );

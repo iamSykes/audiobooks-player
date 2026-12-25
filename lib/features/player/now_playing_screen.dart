@@ -114,7 +114,15 @@ class NowPlayingScreen extends ConsumerWidget {
               onPressed: close,
               icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
             ),
-            const Spacer(),
+            Expanded(
+              child: Center(
+                child: _ChapterPill(
+                  player,
+                  book,
+                  onTap: () => _showLists(context, player),
+                ),
+              ),
+            ),
             IconButton(
               tooltip: 'Car Mode',
               onPressed: () => unawaited(openCarMode(context)),
@@ -206,6 +214,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
   final _inLists = ValueNotifier(false);
   final _top = GlobalKey(), _tabs = GlobalKey();
   _PlayerTab _tab = _PlayerTab.chapters;
+  bool? _drawerOpen;
   String? _bookId;
   Stream<List<BookmarkRow>>? _saved;
 
@@ -248,10 +257,10 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
   }
 
   /// The tabs stay within reach in a long list.
-  Widget _tabsAbove() => ValueListenableBuilder(
+  Widget _tabsAbove(BookPlayer player, LoadedBook book) => ValueListenableBuilder(
     valueListenable: _inLists,
     builder: (context, inLists, _) => !inLists
-        ? const SizedBox.shrink()
+        ? _ChapterPill(player, book, onTap: _showChapter)
         : _ListTabs(
             selected: _tab,
             onChanged: (v) {
@@ -272,6 +281,9 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
       _bookId = book.item.id;
       _saved = ref.read(sessionProvider)?.queries.bookmarks(book.item.id);
     }
+    final width = MediaQuery.sizeOf(context).width;
+    final canDrawer = width >= 1100;
+    final showDrawer = canDrawer && (_drawerOpen ?? true);
     return Column(
       children: [
         Padding(
@@ -283,103 +295,167 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                 onPressed: widget.close,
                 icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 30),
               ),
-              Expanded(child: Center(child: _tabsAbove())),
+              Expanded(
+                child: Center(
+                  child: showDrawer
+                      ? _ChapterPill(
+                          player,
+                          book,
+                          onTap: () => setState(() => _drawerOpen = false),
+                        )
+                      : _tabsAbove(player, book),
+                ),
+              ),
               IconButton(
                 tooltip: 'Car Mode',
                 onPressed: () => unawaited(openCarMode(context)),
                 icon: const Icon(Symbols.directions_car_rounded),
               ),
               IconButton(
-                tooltip: 'Chapters and bookmarks',
-                onPressed: _showChapter,
-                icon: const Icon(Symbols.format_list_bulleted_rounded),
+                tooltip: showDrawer
+                    ? 'Hide chapters panel'
+                    : 'Chapters and bookmarks',
+                onPressed: canDrawer
+                    ? () => setState(() => _drawerOpen = !showDrawer)
+                    : _showChapter,
+                icon: Icon(
+                  Symbols.format_list_bulleted_rounded,
+                  color: showDrawer
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.white,
+                ),
               ),
             ],
           ),
         ),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final side = EdgeInsets.symmetric(
-                horizontal: Space.s10 + math.max(0, (box.maxWidth - 1200) / 2),
-              );
-              final cover = math.min(
-                440.0,
-                math.min(box.maxWidth * 0.4, box.maxHeight - 100),
-              );
-              return Material(
-                type: MaterialType.transparency,
-                child: PullToClose(
-                  child: CustomScrollView(
-                    controller: _scroll,
-                    slivers: [
-                      SliverToBoxAdapter(
-                        child: ConstrainedBox(
-                          key: _top,
-                          constraints: BoxConstraints(minHeight: box.maxHeight),
-                          child: Padding(
-                            padding: side.copyWith(bottom: Space.s10),
-                            child: Row(
-                              children: [
-                                _BigCover(
-                                  player,
-                                  book,
-                                  size: math.max(160, cover),
+          child: Row(
+            children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final side = EdgeInsets.symmetric(
+                      horizontal:
+                          Space.s10 + math.max(0, (box.maxWidth - 1200) / 2),
+                    );
+                    final cover = math.min(
+                      440.0,
+                      math.min(box.maxWidth * 0.4, box.maxHeight - 100),
+                    );
+                    return Material(
+                      type: MaterialType.transparency,
+                      child: PullToClose(
+                        child: CustomScrollView(
+                          controller: _scroll,
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: ConstrainedBox(
+                                key: _top,
+                                constraints: BoxConstraints(
+                                  minHeight: box.maxHeight,
                                 ),
-                                const SizedBox(width: Space.s12),
-                                Expanded(child: _Controls(player, book)),
-                              ],
+                                child: Padding(
+                                  padding: side.copyWith(bottom: Space.s10),
+                                  child: Row(
+                                    children: [
+                                      _BigCover(
+                                        player,
+                                        book,
+                                        size: math.max(160, cover),
+                                      ),
+                                      const SizedBox(width: Space.s12),
+                                      Expanded(child: _Controls(player, book)),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            if (!showDrawer) ...[
+                              SliverPadding(
+                                padding: side,
+                                sliver: SliverToBoxAdapter(
+                                  child: Padding(
+                                    key: _tabs,
+                                    padding: const EdgeInsets.only(
+                                      bottom: Space.s2,
+                                    ),
+                                    child: _ListTabs(
+                                      selected: _tab,
+                                      onChanged: (v) =>
+                                          setState(() => _tab = v),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              SliverPadding(
+                                padding: side.copyWith(bottom: Space.s8),
+                                sliver: switch (_tab) {
+                                  _PlayerTab.bookmarks => _bookmarkList(player),
+                                  _PlayerTab.history => SliverToBoxAdapter(
+                                    child: SizedBox(
+                                      height: 360,
+                                      child: _HistoryList(
+                                        player,
+                                        onChosen: _chosen,
+                                      ),
+                                    ),
+                                  ),
+                                  _PlayerTab.queue => SliverToBoxAdapter(
+                                    child: SizedBox(
+                                      height: 360,
+                                      child: _QueueList(
+                                        player,
+                                        onChosen: _chosen,
+                                      ),
+                                    ),
+                                  ),
+                                  _PlayerTab.chapters =>
+                                    StreamBuilder<List<BookmarkRow>>(
+                                      stream: _saved,
+                                      builder: (context, snap) =>
+                                          ValueListenableBuilder(
+                                            valueListenable: player.position,
+                                            builder: (context, _, _) =>
+                                                _ChapterList(
+                                                  player: player,
+                                                  book: book,
+                                                  current: player.chapter,
+                                                  bookmarks:
+                                                      snap.data ?? const [],
+                                                  rowHeight:
+                                                      PlayerLists.rowHeight,
+                                                  onChosen: _chosen,
+                                                ),
+                                          ),
+                                    ),
+                                },
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      SliverPadding(
-                        padding: side,
-                        sliver: SliverToBoxAdapter(
-                          child: Padding(
-                            key: _tabs,
-                            padding: const EdgeInsets.only(bottom: Space.s2),
-                            child: _ListTabs(
-                              selected: _tab,
-                              onChanged: (v) => setState(() => _tab = v),
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverPadding(
-                        padding: side.copyWith(bottom: Space.s8),
-                        sliver: switch (_tab) {
-                          _PlayerTab.bookmarks => _bookmarkList(player),
-                          _PlayerTab.history => SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: 360,
-                              child: _HistoryList(player, onChosen: _chosen),
-                            ),
-                          ),
-                          _PlayerTab.queue => SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: 360,
-                              child: _QueueList(player, onChosen: _chosen),
-                            ),
-                          ),
-                          _PlayerTab.chapters => ValueListenableBuilder(
-                            valueListenable: player.position,
-                            // It only depends on which chapter is playing.
-                            builder: (context, _, _) => _ChapterList(
-                              player: player,
-                              book: book,
-                              current: player.chapter,
-                              rowHeight: PlayerLists.rowHeight,
-                              onChosen: _chosen,
-                            ),
-                          ),
-                        },
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+              if (showDrawer)
+                Container(
+                  width: 340,
+                  margin: const EdgeInsets.fromLTRB(
+                    0,
+                    Space.s2,
+                    Space.s5,
+                    Space.s5,
+                  ),
+                  padding: const EdgeInsets.all(Space.s4),
+                  decoration: BoxDecoration(
+                    color: const Color(0x28000000),
+                    borderRadius: BorderRadius.circular(Corner.card),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: PlayerLists(player),
+                ),
+            ],
           ),
         ),
       ],
@@ -532,6 +608,44 @@ class _BigCover extends StatelessWidget {
   }
 }
 
+class _ChapterPill extends StatelessWidget {
+  const _ChapterPill(this.player, this.book, {required this.onTap});
+  final BookPlayer player;
+  final LoadedBook book;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: player.position,
+    builder: (context, _, _) {
+      final idx = player.chapter + 1;
+      final total = book.chapters.length;
+      return InkWell(
+        borderRadius: BorderRadius.circular(Corner.pill),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: Space.s3, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0x28FFFFFF),
+            borderRadius: BorderRadius.circular(Corner.pill),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Text(
+            'CH $idx OF $total',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class _Controls extends StatelessWidget {
   const _Controls(this.player, this.book);
   final BookPlayer player;
@@ -540,27 +654,96 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final undo = player.undoPosition;
+    final audioBadges = [
+      if (player.voiceBoost) 'Voice',
+      if (player.skipSilence) 'Trim',
+      if (player.monoAudio) 'Mono',
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // The book's page has its series, author and description.
-        Tooltip(
-          message: 'About this book',
-          excludeFromSemantics: true,
-          child: Pressable(
-            label: '${book.item.title}, about this book',
-            onPressed: () {
-              final navigator = Navigator.of(context)..pop();
-              openBook(navigator.context, book.item.id);
-            },
-            child: Text(
-              book.item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: context.type.title1,
+        // Left-aligned Apple Books–style metadata block
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: 'About this book',
+                excludeFromSemantics: true,
+                child: Pressable(
+                  label: '${book.item.title}, about this book',
+                  onPressed: () {
+                    final navigator = Navigator.of(context)..pop();
+                    openBook(navigator.context, book.item.id);
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (book.item.seriesDisplay != null &&
+                          book.item.seriesDisplay!.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            book.item.seriesDisplay!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.type.caption.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      Text(
+                        book.item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.title1,
+                      ),
+                      if (book.item.authorDisplay != null)
+                        Text(
+                          book.item.authorDisplay!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.callout.copyWith(
+                            color: const Color(0xB3FFFFFF),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+            if (audioBadges.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: Space.s2, top: 4),
+                child: Wrap(
+                  spacing: 4,
+                  children: [
+                    for (final label in audioBadges)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x28FFFFFF),
+                          borderRadius: BorderRadius.circular(Corner.pill),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Text(
+                          label,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: Space.s1),
         ValueListenableBuilder(
@@ -569,8 +752,8 @@ class _Controls extends StatelessWidget {
             book.chapters[player.chapter].title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: context.type.callout.copyWith(
-              color: const Color(0xCCFFFFFF),
+            style: context.type.caption.copyWith(
+              color: const Color(0x99FFFFFF),
             ),
           ),
         ),
@@ -603,20 +786,35 @@ class _Controls extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: Space.s2),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SpeedButton(player),
-            const SizedBox(width: Space.s4),
-            SleepButton(player),
-            const SizedBox(width: Space.s4),
-            BookmarkButton(player),
-          ],
+        const SizedBox(height: Space.s4),
+        // Balanced frosted utility toolbar
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.s2,
+            vertical: Space.s1,
+          ),
+          decoration: BoxDecoration(
+            color: const Color(0x22FFFFFF),
+            borderRadius: BorderRadius.circular(Corner.pill),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              SpeedButton(player),
+              SleepButton(player),
+              BookmarkButton(player),
+              IconButton(
+                tooltip: 'Car Mode',
+                onPressed: () => unawaited(openCarMode(context)),
+                icon: const Icon(Symbols.directions_car_rounded, size: 22),
+              ),
+            ],
+          ),
         ),
         // Always takes its space, so nothing jumps when it appears.
         SizedBox(
-          height: 48,
+          height: 44,
           child: player.error != null
               ? Center(
                   child: Text(
@@ -627,11 +825,13 @@ class _Controls extends StatelessWidget {
                 )
               : undo == null
               ? null
-              : TextButton.icon(
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
-                  onPressed: player.undo,
-                  icon: const Icon(Symbols.undo_rounded, size: 20),
-                  label: Text('Back to ${formatClock(undo)}'),
+              : Center(
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    onPressed: player.undo,
+                    icon: const Icon(Symbols.undo_rounded, size: 20),
+                    label: Text('Back to ${formatClock(undo)}'),
+                  ),
                 ),
         ),
         if (player.otherPosition != null)

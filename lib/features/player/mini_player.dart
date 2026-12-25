@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
+import 'cover_palette.dart';
 import 'now_playing_screen.dart';
 import 'player_controls.dart';
 
@@ -18,72 +20,64 @@ final playerProvider = Provider<BookPlayer?>(
   (ref) => ref.watch(sessionProvider)?.player,
 );
 
-/// The bar at the bottom while a book is loaded.
-class MiniPlayer extends ConsumerWidget {
+/// The floating frosted bar at the bottom while a book is loaded.
+class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends ConsumerState<MiniPlayer> {
+  // False = chapter left (calm single datum), True = book left.
+  bool _showBookLeft = false;
+
+  @override
+  Widget build(BuildContext context) {
     final player = ref.watch(playerProvider);
-    if (player == null) return const SizedBox.shrink();
+    final session = ref.watch(sessionProvider);
+    if (player == null || session == null) return const SizedBox.shrink();
+    final useDynamic = ref.watch(dynamicAccentProvider);
     return ListenableBuilder(
       listenable: player,
       builder: (context, _) {
         final book = player.book;
         if (book == null) return const SizedBox.shrink();
-        return SafeArea(
-          top: false,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final wide = box.maxWidth >= 560;
-              return Padding(
-                padding: EdgeInsets.all(wide ? Space.s4 : Space.s2),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (player.otherPosition != null) ...[
-                      _Raised(child: OfferBar(player)),
-                      const SizedBox(height: Space.s2),
-                    ],
-                    ValueListenableBuilder<String?>(
-                      valueListenable: player.otherDeviceActive,
-                      builder: (context, notice, _) => notice == null
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              padding: const EdgeInsets.only(bottom: Space.s2),
-                              child: _Raised(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: Space.s4),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          notice,
-                                          style: context.type.callout,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Dismiss',
-                                        onPressed:
-                                            player.dismissOtherDeviceActive,
-                                        icon: const Icon(
-                                          Symbols.close_rounded,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+        return FutureBuilder<CoverHues>(
+          future: useDynamic ? huesFor(session, book.item) : null,
+          builder: (context, snap) {
+            final hue = snap.data?.firstOrNull;
+            final tint = hue == null
+                ? context.colors.accent
+                : oklch(0.72, math.max(0.11, hue.$2 * 1.4), hue.$1);
+            return SafeArea(
+              top: false,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 560;
+                  return Padding(
+                    padding: EdgeInsets.all(wide ? Space.s4 : Space.s2),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _PriorityBanner(player: player),
+                        _Raised(
+                          accentGlow: useDynamic && hue != null ? tint : null,
+                          child: _bar(
+                            context,
+                            player,
+                            book,
+                            wide: wide,
+                            accent: tint,
+                          ),
+                        ),
+                      ],
                     ),
-                    _NextInSeriesBanner(player: player),
-                    _Raised(child: _bar(context, player, book, wide: wide)),
-                  ],
-                ),
-              );
-            },
-          ),
+                  );
+                },
+              ),
+            );
+          },
         );
       },
     );
@@ -94,19 +88,48 @@ class MiniPlayer extends ConsumerWidget {
     BookPlayer player,
     LoadedBook book, {
     required bool wide,
+    required Color accent,
   }) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
+      // Subtle grab handle cueing swipe-up to expand into Now Playing.
+      Padding(
+        padding: const EdgeInsets.only(top: 5),
+        child: ExcludeSemantics(
+          child: Container(
+            width: 30,
+            height: 3,
+            decoration: BoxDecoration(
+              color: context.colors.separator,
+              borderRadius: BorderRadius.circular(Corner.pill),
+            ),
+          ),
+        ),
+      ),
       ConstrainedBox(
-        constraints: BoxConstraints(minHeight: wide ? 72 : 56),
+        constraints: BoxConstraints(minHeight: wide ? 68 : 54),
         child: Row(
           children: [
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onVerticalDragEnd: (d) {
-                  if ((d.primaryVelocity ?? 0) < -250) {
+                  final v = d.primaryVelocity ?? 0;
+                  if (v < -220) {
                     unawaited(openNowPlaying(context));
+                  } else if (v > 320 && player.playing) {
+                    unawaited(HapticFeedback.lightImpact());
+                    unawaited(player.pause());
+                  }
+                },
+                onHorizontalDragEnd: (d) {
+                  final v = d.primaryVelocity ?? 0;
+                  if (v < -300) {
+                    unawaited(HapticFeedback.selectionClick());
+                    unawaited(player.skip(player.skipForwardSeconds.toDouble()));
+                  } else if (v > 300) {
+                    unawaited(HapticFeedback.selectionClick());
+                    unawaited(player.skip(-player.skipBackSeconds.toDouble()));
                   }
                 },
                 child: Pressable(
@@ -114,28 +137,48 @@ class MiniPlayer extends ConsumerWidget {
                   radius: Corner.card,
                   onPressed: () => openNowPlaying(context),
                   child: Padding(
-                  padding: const EdgeInsets.all(Space.s2),
-                  child: Row(
-                    children: [
-                      SizedBox.square(
-                        dimension: wide ? 56 : 44,
-                        child: Cover(
-                          itemId: book.item.id,
-                          version: book.item.updatedAt,
-                          hasCover: book.item.hasCover,
-                          radius: Corner.coverSmall,
+                    padding: const EdgeInsets.fromLTRB(
+                      Space.s2,
+                      Space.s1,
+                      Space.s2,
+                      Space.s2,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox.square(
+                          dimension: wide ? 52 : 42,
+                          child: Cover(
+                            itemId: book.item.id,
+                            version: book.item.updatedAt,
+                            hasCover: book.item.hasCover,
+                            radius: Corner.coverSmall,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: Space.s3),
-                      Expanded(child: _titles(context, player, book)),
-                    ],
+                        const SizedBox(width: Space.s3),
+                        Expanded(child: _titles(context, player, book)),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              ),
             ),
+            if (player.undoPosition != null)
+              Padding(
+                padding: const EdgeInsets.only(right: Space.s1),
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: Space.s2),
+                  ),
+                  onPressed: player.undo,
+                  icon: const Icon(Symbols.undo_rounded, size: 16),
+                  label: const Text('Undo'),
+                ),
+              )
+            else if (!wide)
+              SkipButton(player, -player.skipBackSeconds, size: 22),
             if (wide) SkipButton(player, -player.skipBackSeconds),
-            PlayButton(player, size: 44),
+            PlayButton(player, size: 42),
             if (wide) ...[
               SkipButton(player, player.skipForwardSeconds),
               SpeedButton(player),
@@ -151,7 +194,7 @@ class MiniPlayer extends ConsumerWidget {
         builder: (context, position, _) => LinearProgressIndicator(
           value: book.duration > 0 ? math.min(1, position / book.duration) : 0,
           minHeight: 3,
-          color: context.colors.accent,
+          color: accent,
           backgroundColor: context.colors.fill,
           semanticsLabel: 'Listened',
         ),
@@ -180,15 +223,18 @@ class MiniPlayer extends ConsumerWidget {
           valueListenable: player.position,
           builder: (context, position, _) {
             final ch = book.chapters[player.chapter];
-            final chLeft = math.max(0.0, ch.endS - position) / player.speed;
-            return Text(
-              player.error ??
-                  '${ch.title} · ${formatDuration(chLeft)} left in ch. · '
-                      '${formatDuration(math.max(0.0, book.duration - position) / player.speed)} left'
-                      '${player.speed == 1 ? '' : ' (at ${formatSpeed(player.speed)})'}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: quiet,
+            final leftText = _showBookLeft
+                ? '${formatDuration(math.max(0.0, book.duration - position) / player.speed)} left'
+                : '${formatDuration(math.max(0.0, ch.endS - position) / player.speed)} left';
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _showBookLeft = !_showBookLeft),
+              child: Text(
+                player.error ?? '${ch.title} · $leftText',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: quiet,
+              ),
             );
           },
         ),
@@ -197,9 +243,60 @@ class MiniPlayer extends ConsumerWidget {
   }
 }
 
+/// Shows at most one banner above the miniplayer so cards never pile up.
+/// Priority: cross-device handoff > next in series/queue > other device notice.
+class _PriorityBanner extends StatelessWidget {
+  const _PriorityBanner({required this.player});
+  final BookPlayer player;
+
+  @override
+  Widget build(BuildContext context) {
+    if (player.otherPosition != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: Space.s2),
+        child: _Raised(child: OfferBar(player)),
+      );
+    }
+    return ValueListenableBuilder<String?>(
+      valueListenable: player.justFinishedId,
+      builder: (context, finishedId, _) {
+        if (finishedId != null) {
+          return _NextInSeriesBanner(player: player);
+        }
+        return ValueListenableBuilder<String?>(
+          valueListenable: player.otherDeviceActive,
+          builder: (context, notice, _) => notice == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: Space.s2),
+                  child: _Raised(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: Space.s4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(notice, style: context.type.callout),
+                          ),
+                          IconButton(
+                            tooltip: 'Dismiss',
+                            onPressed: player.dismissOtherDeviceActive,
+                            icon: const Icon(Symbols.close_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+        );
+      },
+    );
+  }
+}
+
 class _Raised extends StatelessWidget {
-  const _Raised({required this.child});
+  const _Raised({required this.child, this.accentGlow});
   final Widget child;
+  final Color? accentGlow;
 
   @override
   Widget build(BuildContext context) => ClipRRect(
@@ -210,13 +307,22 @@ class _Raised extends StatelessWidget {
         decoration: BoxDecoration(
           color: context.colors.raised.withValues(alpha: 0.84),
           borderRadius: BorderRadius.circular(Corner.card),
-          border: Border.all(color: context.colors.separator),
-          boxShadow: const [
-            BoxShadow(
+          border: Border.all(
+            color: accentGlow?.withValues(alpha: 0.35) ??
+                context.colors.separator,
+          ),
+          boxShadow: [
+            const BoxShadow(
               color: Color(0x29000000),
               offset: Offset(0, 8),
               blurRadius: 30,
             ),
+            if (accentGlow != null)
+              BoxShadow(
+                color: accentGlow!.withValues(alpha: 0.16),
+                blurRadius: 20,
+                offset: const Offset(0, 4),
+              ),
           ],
         ),
         child: child,
