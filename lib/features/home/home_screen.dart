@@ -74,6 +74,8 @@ class HomeScreen extends ConsumerWidget {
                       Expanded(
                         child: Text('Home', style: context.type.display),
                       ),
+                      const _DailyGoalRing(),
+                      const SizedBox(width: Space.s2),
                       OfflineLabel(session),
                     ],
                   ),
@@ -606,4 +608,73 @@ class _CarouselCard extends StatelessWidget {
       ),
     ),
   );
+}
+
+final _dailyGoalMinutesProvider = StreamProvider.autoDispose<int>(
+  (ref) =>
+      ref
+          .watch(queriesProvider)
+          ?.setting(Session.dailyGoalMinutesKey)
+          .map((v) => int.tryParse(v ?? '') ?? 30) ??
+      const Stream.empty(),
+);
+
+/// Glanceable Apple-style circular daily listening goal ring on Home.
+class _DailyGoalRing extends ConsumerWidget {
+  const _DailyGoalRing();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final days = ref.watch(listeningDaysProvider).value;
+    if (days == null) return const SizedBox.shrink();
+    final goal = (ref.watch(_dailyGoalMinutesProvider).value ?? 30).clamp(
+      5,
+      480,
+    );
+    final minutes = ((days[dayKey(DateTime.now())] ?? 0) / 60).floor();
+    final frac = (minutes / goal).clamp(0.0, 1.0);
+    final done = minutes >= goal;
+    return Tooltip(
+      message: done
+          ? 'Daily goal reached: $minutes / $goal min'
+          : 'Today: $minutes / $goal min',
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Space.s3,
+          vertical: Space.s1,
+        ),
+        decoration: BoxDecoration(
+          color: context.colors.fill,
+          borderRadius: BorderRadius.circular(Corner.pill),
+          border: Border.all(
+            color: done ? context.colors.accent : context.colors.separator,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(
+                value: frac,
+                strokeWidth: 2.8,
+                backgroundColor: context.colors.fillStrong,
+                color: done ? context.colors.success : context.colors.accent,
+                semanticsLabel: 'Daily listening goal',
+              ),
+            ),
+            const SizedBox(width: Space.s2),
+            Text(
+              '$minutes / ${goal}m',
+              style: context.type.caption.copyWith(
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: done ? context.colors.success : context.colors.text,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

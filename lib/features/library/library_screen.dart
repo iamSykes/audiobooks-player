@@ -394,7 +394,8 @@ class _BookListAt extends ConsumerWidget {
     final remaining = book.durationS > 0
         ? book.durationS * (1 - book.progress).clamp(0.0, 1.0)
         : 0.0;
-    return GestureDetector(
+    final session = ref.watch(sessionProvider);
+    final row = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapUp: (d) =>
           showBookContextMenu(context, ref, book, d.globalPosition),
@@ -466,6 +467,84 @@ class _BookListAt extends ConsumerWidget {
           ),
         ),
       ),
+    );
+    if (session == null) return row;
+    return Dismissible(
+      key: ValueKey('swipe-${book.id}'),
+      background: Container(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: Space.s4),
+        color: context.colors.accentSoft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Symbols.queue_music_rounded, color: context.colors.accent),
+            const SizedBox(width: Space.s2),
+            Text(
+              'Play next',
+              style: context.type.callout.copyWith(
+                color: context.colors.accent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+      secondaryBackground: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: Space.s4),
+        color: context.colors.fillStrong,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Planned',
+              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(width: Space.s2),
+            const Icon(Symbols.bookmark_add_rounded),
+          ],
+        ),
+      ),
+      confirmDismiss: (direction) async {
+        final messenger = ScaffoldMessenger.of(context);
+        if (direction == DismissDirection.startToEnd) {
+          await session.player.addToQueue(book.id);
+          messenger
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(content: Text('Added "${book.title}" to Play Next.')),
+            );
+        } else {
+          final item = await (session.db.select(
+            session.db.item,
+          )..where((i) => i.id.equals(book.id))).getSingleOrNull();
+          if (item != null) {
+            final planned = await session.db
+                .select(session.db.planned)
+                .get()
+                .then((rows) => rows.any((r) => r.itemId == book.id));
+            await session.progress.editPlanned(
+              (s, now) => planned
+                  ? s.remove(item.libraryId, book.id, now)
+                  : s.add(item.libraryId, book.id, now),
+            );
+            messenger
+              ..clearSnackBars()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(
+                    planned
+                        ? 'Removed "${book.title}" from Planned.'
+                        : 'Saved "${book.title}" to Planned.',
+                  ),
+                ),
+              );
+          }
+        }
+        return false;
+      },
+      child: row,
     );
   }
 }

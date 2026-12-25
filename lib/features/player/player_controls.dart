@@ -505,44 +505,78 @@ class BookmarkButton extends StatelessWidget {
     int? existingTime,
   }) async {
     final controller = TextEditingController();
+    const tags = ['Quote', 'Character', 'Plot twist', 'Favorite'];
+    String? chosenTag;
     final choice = await showDialog<(String, int?)>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          existingTime == null
-              ? 'Bookmark note or clip'
-              : 'Edit bookmark at ${formatClock(existingTime.toDouble())}',
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: controller,
-              maxLines: 3,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Quote or note (optional)',
-                hintText: 'Save a thought for this timestamp…',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(
+            existingTime == null
+                ? 'Bookmark note or clip'
+                : 'Edit bookmark at ${formatClock(existingTime.toDouble())}',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: Space.s1,
+                runSpacing: Space.s1,
+                children: [
+                  for (final tag in tags)
+                    ChoiceChip(
+                      label: Text(tag),
+                      selected: chosenTag == tag,
+                      onSelected: (on) =>
+                          setState(() => chosenTag = on ? tag : null),
+                    ),
+                ],
               ),
+              const SizedBox(height: Space.s3),
+              TextField(
+                controller: controller,
+                maxLines: 3,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Quote or note (optional)',
+                  hintText: 'Save a thought for this timestamp…',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            if (existingTime == null)
+              TextButton(
+                onPressed: () {
+                  final raw = controller.text.trim();
+                  final text = chosenTag == null
+                      ? raw
+                      : raw.isEmpty
+                      ? '[$chosenTag]'
+                      : '[$chosenTag] $raw';
+                  Navigator.of(context).pop((text, 30));
+                },
+                child: const Text('Save 30s clip'),
+              ),
+            FilledButton(
+              onPressed: () {
+                final raw = controller.text.trim();
+                final text = chosenTag == null
+                    ? raw
+                    : raw.isEmpty
+                    ? '[$chosenTag]'
+                    : '[$chosenTag] $raw';
+                Navigator.of(context).pop((text, null));
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          if (existingTime == null)
-            TextButton(
-              onPressed: () => Navigator.of(context).pop((controller.text, 30)),
-              child: const Text('Save 30s clip'),
-            ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop((controller.text, null)),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
     controller.dispose();
@@ -572,11 +606,17 @@ class OfferBar extends StatelessWidget {
               : 'This book was marked finished on another device.'
         : other.fromHere
         ? 'Picked up from another device. You were at $at here.'
-        : 'Another device was at $at.';
+        : 'Another device is at $at — jump there?';
     return Padding(
-      padding: const EdgeInsets.only(left: Space.s4),
+      padding: const EdgeInsets.only(left: Space.s3),
       child: Row(
         children: [
+          Icon(
+            Symbols.devices_rounded,
+            size: 18,
+            color: context.colors.accent,
+          ),
+          const SizedBox(width: Space.s2),
           Expanded(child: Text(text, style: context.type.callout)),
           TextButton(
             onPressed: player.goToOther,
@@ -585,7 +625,7 @@ class OfferBar extends StatelessWidget {
                   ? 'Mark finished'
                   : other.fromHere
                   ? 'Go back'
-                  : 'Go there',
+                  : 'Jump there',
             ),
           ),
           IconButton(

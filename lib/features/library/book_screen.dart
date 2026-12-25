@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -74,24 +75,83 @@ class BookScreen extends ConsumerWidget {
     final chapters = ref.watch(_chaptersProvider(itemId)).value ?? const [];
     final details = ref.watch(_detailsProvider(itemId));
     final wide = MediaQuery.sizeOf(context).width >= 720;
+    final session = ref.watch(sessionProvider);
+    final coverFuture = (session != null && item != null && item.hasCover)
+        ? session.covers.get(item.id, item.updatedAt)
+        : null;
     return Scaffold(
       bottomNavigationBar: const MiniPlayer(),
-      body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.all(Space.s2),
-                  child: IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Symbols.arrow_back_rounded),
-                  ),
+      body: Stack(
+        children: [
+          if (coverFuture != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: 360,
+              child: IgnorePointer(
+                child: FutureBuilder<File?>(
+                  future: coverFuture,
+                  builder: (context, snap) {
+                    final file = snap.data;
+                    if (file == null) return const SizedBox.shrink();
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Opacity(
+                          opacity: 0.24,
+                          child: Transform.scale(
+                            scale: 1.2,
+                            child: ImageFiltered(
+                              imageFilter: ui.ImageFilter.blur(
+                                sigmaX: 30,
+                                sigmaY: 30,
+                              ),
+                              child: Image.file(
+                                file,
+                                fit: BoxFit.cover,
+                                excludeFromSemantics: true,
+                                gaplessPlayback: true,
+                                errorBuilder: (context, _, _) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.transparent,
+                                context.colors.canvas,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
+          SafeArea(
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(Space.s2),
+                      child: IconButton(
+                        tooltip: 'Back',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Symbols.arrow_back_rounded),
+                      ),
+                    ),
+                  ),
+                ),
             if (item == null)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -171,6 +231,8 @@ class BookScreen extends ConsumerWidget {
             ],
           ],
         ),
+          ),
+        ],
       ),
     );
   }
@@ -252,6 +314,22 @@ class _About extends ConsumerWidget {
           ].join(' · '),
           style: quiet,
         ),
+        const SizedBox(height: Space.s2),
+        Wrap(
+          spacing: Space.s2,
+          runSpacing: Space.s1,
+          children: [
+            if (item.sizeBytes > 0) _SpecPill(formatBytes(item.sizeBytes)),
+            if (item.numTracks > 0)
+              _SpecPill(
+                '${item.numTracks} ${item.numTracks == 1 ? 'track' : 'tracks'}',
+              ),
+            if (item.language != null && item.language!.trim().isNotEmpty)
+              _SpecPill(item.language!),
+          ],
+        ),
+        const SizedBox(height: Space.s2),
+        _InlineStarRating(item.id),
         if (p != null && p.isFinished)
           Padding(
             padding: const EdgeInsets.only(top: Space.s4),
@@ -363,7 +441,12 @@ class _CompanionFilesSectionState
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Symbols.picture_as_pdf_rounded, size: 18),
+                  : Icon(
+                      f.filename.toLowerCase().endsWith('.pdf')
+                          ? Symbols.picture_as_pdf_rounded
+                          : Symbols.menu_book_rounded,
+                      size: 18,
+                    ),
               label: Text(
                 f.sizeBytes > 0
                     ? '${f.filename} (${formatBytes(f.sizeBytes)})'
@@ -532,4 +615,87 @@ class _Chapter extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _SpecPill extends StatelessWidget {
+  const _SpecPill(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: Space.s2, vertical: 3),
+    decoration: BoxDecoration(
+      color: context.colors.fill,
+      borderRadius: BorderRadius.circular(Corner.pill),
+      border: Border.all(color: context.colors.separator),
+    ),
+    child: Text(
+      label,
+      style: context.type.caption.copyWith(
+        color: context.colors.textSecondary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
+}
+
+class _InlineStarRating extends ConsumerWidget {
+  const _InlineStarRating(this.itemId);
+  final String itemId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    if (session == null) return const SizedBox.shrink();
+    return StreamBuilder<ItemNoteRow?>(
+      stream: (session.db.select(
+        session.db.itemNote,
+      )..where((n) => n.itemId.equals(itemId))).watchSingleOrNull(),
+      builder: (context, snap) {
+        final current = snap.data;
+        final stars = current?.rating ?? 0;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var n = 1; n <= 5; n++)
+              IconButton(
+                tooltip: n == stars ? 'Clear rating' : 'Rate $n of 5',
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(2),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  unawaited(
+                    NotesStore(session.db).save(
+                      itemId,
+                      rating: n == stars ? null : n,
+                      note: current?.note,
+                    ),
+                  );
+                },
+                icon: Icon(
+                  Symbols.star_rounded,
+                  size: 22,
+                  fill: n <= stars ? 1 : 0,
+                  color: n <= stars
+                      ? context.colors.accent
+                      : context.colors.textTertiary,
+                ),
+              ),
+            if (stars > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: Space.s1),
+                child: Text(
+                  '$stars/5',
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
 }

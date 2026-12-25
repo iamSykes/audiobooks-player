@@ -569,7 +569,12 @@ class BookPlayer extends ChangeNotifier {
           : away >= const Duration(minutes: 2)
           ? 5.0
           : 0.0;
-      if (rewindSeconds > 0) _setPosition(position.value - rewindSeconds);
+      if (rewindSeconds > 0) {
+        final beforeRewind = position.value;
+        _setPosition(math.max(0.0, beforeRewind - rewindSeconds));
+        _offerUndo(beforeRewind);
+        _recordLog('Auto-rewound ${rewindSeconds.round()}s');
+      }
     }
     if (!_playing) return notifyListeners();
     _startTicking();
@@ -753,19 +758,21 @@ class BookPlayer extends ChangeNotifier {
   void _setPosition(double seconds) =>
       position.value = seconds.clamp(0.0, _book?.duration ?? 0.0);
 
+  void _offerUndo(double before) {
+    _undo = before;
+    _undoTimer?.cancel();
+    _undoTimer = Timer(const Duration(seconds: 7), () {
+      _undo = null;
+      if (!_shutDown) notifyListeners();
+    });
+  }
+
   /// Goes to [seconds]. With [undoable], the old spot is offered for a while.
   Future<void> seek(double seconds, {bool undoable = false}) async {
     if (_book == null) return;
     recordInteraction();
     final before = position.value;
-    if (undoable) {
-      _undo = before;
-      _undoTimer?.cancel();
-      _undoTimer = Timer(const Duration(seconds: 5), () {
-        _undo = null;
-        if (!_shutDown) notifyListeners();
-      });
-    }
+    if (undoable) _offerUndo(before);
     _setPosition(seconds);
     if ((position.value - before).abs() >= 30 || undoable) {
       _recordLog(undoable ? 'Jumped' : 'Skipped', before);

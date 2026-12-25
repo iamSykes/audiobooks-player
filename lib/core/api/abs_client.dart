@@ -213,17 +213,21 @@ class AbsClient {
       final meta = f['metadata'] is Json ? f['metadata'] as Json : const {};
       final ext = '${meta['ext'] ?? ''}'.toLowerCase();
       final name = '${meta['filename'] ?? ''}'.trim();
+      final lowerName = name.toLowerCase();
       final ino = '${f['ino'] ?? ''}'.trim();
+      final sizeBytes = (meta['size'] as num?)?.toInt() ?? 0;
+      const ebookExts = ['.pdf', '.epub', '.mobi', '.azw3'];
+      const sidecars = {'desc.txt', 'reader.txt', 'metadata.json', 'metadata.abs'};
       final isCompanion =
-          type == 'ebook' ||
-          type == 'pdf' ||
-          const ['.pdf', '.epub', '.mobi', '.azw3', '.txt', '.md'].contains(ext);
+          sizeBytes > 0 &&
+          !sidecars.contains(lowerName) &&
+          ebookExts.contains(ext);
       if (isCompanion && ino.isNotEmpty && name.isNotEmpty) {
         out.add(
           CompanionFile(
             ino: ino,
             filename: name,
-            sizeBytes: (meta['size'] as num?)?.toInt() ?? 0,
+            sizeBytes: sizeBytes,
             fileType: type.isEmpty ? ext.replaceFirst('.', '') : type,
           ),
         );

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -101,11 +102,18 @@ class MiniPlayer extends ConsumerWidget {
         child: Row(
           children: [
             Expanded(
-              child: Pressable(
-                label: 'Open player, ${book.item.title}',
-                radius: Corner.card,
-                onPressed: () => openNowPlaying(context),
-                child: Padding(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragEnd: (d) {
+                  if ((d.primaryVelocity ?? 0) < -250) {
+                    unawaited(openNowPlaying(context));
+                  }
+                },
+                child: Pressable(
+                  label: 'Open player, ${book.item.title}',
+                  radius: Corner.card,
+                  onPressed: () => openNowPlaying(context),
+                  child: Padding(
                   padding: const EdgeInsets.all(Space.s2),
                   child: Row(
                     children: [
@@ -123,6 +131,7 @@ class MiniPlayer extends ConsumerWidget {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
             if (wide) SkipButton(player, -player.skipBackSeconds),
@@ -193,21 +202,26 @@ class _Raised extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Container(
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      color: context.colors.raised,
-      borderRadius: BorderRadius.circular(Corner.card),
-      border: Border.all(color: context.colors.separator),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x29000000),
-          offset: Offset(0, 8),
-          blurRadius: 30,
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(Corner.card),
+    child: BackdropFilter(
+      filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.colors.raised.withValues(alpha: 0.84),
+          borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(color: context.colors.separator),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x29000000),
+              offset: Offset(0, 8),
+              blurRadius: 30,
+            ),
+          ],
         ),
-      ],
+        child: child,
+      ),
     ),
-    child: child,
   );
 }
 

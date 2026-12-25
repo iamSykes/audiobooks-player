@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -250,23 +250,37 @@ class _ShellState extends ConsumerState<Shell> {
         // Five labels side by side leave no room for larger text.
         bottomNavigationBar: MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1,
-          child: NavigationBar(
-            backgroundColor: context.colors.canvas,
-            indicatorColor: context.colors.accentSoft,
-            selectedIndex: _tabs.indexOf(switch (_index) {
-              _settings => _profile,
-              _trending => _recommended,
-              final i => i,
-            }),
-            onDestinationSelected: (i) =>
-                _go(_tabs[i] == _recommended ? _discover : _tabs[i]),
-            destinations: [
-              for (final i in _tabs)
-                NavigationDestination(
-                  icon: Icon(_places[i].$1),
-                  label: i == _recommended ? 'Discover' : _places[i].$2,
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: context.colors.canvas.withValues(alpha: 0.84),
+                  border: Border(
+                    top: BorderSide(color: context.colors.separator),
+                  ),
                 ),
-            ],
+                child: NavigationBar(
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  indicatorColor: context.colors.accentSoft,
+                  selectedIndex: _tabs.indexOf(switch (_index) {
+                    _settings => _profile,
+                    _trending => _recommended,
+                    final i => i,
+                  }),
+                  onDestinationSelected: (i) =>
+                      _go(_tabs[i] == _recommended ? _discover : _tabs[i]),
+                  destinations: [
+                    for (final i in _tabs)
+                      NavigationDestination(
+                        icon: Icon(_places[i].$1),
+                        label: i == _recommended ? 'Discover' : _places[i].$2,
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       );

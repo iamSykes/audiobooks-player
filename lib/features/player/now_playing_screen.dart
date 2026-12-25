@@ -433,24 +433,52 @@ class _BigCover extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => AnimatedScale(
-    scale: player.playing ? 1 : 0.86,
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 550),
-    curve: Curves.easeOutBack,
-    child: SizedBox.square(
-      dimension: size,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Cover(
-            itemId: book.item.id,
-            version: book.item.updatedAt,
-            hasCover: book.item.hasCover,
-            radius: Corner.coverHero,
-            heroTag: 'cover-${book.item.id}',
-          ),
+  Widget build(BuildContext context) {
+    final glow = Theme.of(context).colorScheme.primary;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      scale: player.playing ? 1 : 0.87,
+      duration: still ? Duration.zero : const Duration(milliseconds: 550),
+      curve: Curves.easeOutBack,
+      child: AnimatedContainer(
+        duration: still ? Duration.zero : const Duration(milliseconds: 550),
+        curve: Curves.easeOutCubic,
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Corner.coverHero),
+          boxShadow: player.playing
+              ? [
+                  BoxShadow(
+                    color: glow.withValues(alpha: 0.34),
+                    blurRadius: 44,
+                    spreadRadius: 2,
+                    offset: const Offset(0, 18),
+                  ),
+                  const BoxShadow(
+                    color: Color(0x66000000),
+                    blurRadius: 28,
+                    offset: Offset(0, 16),
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: Color(0x44000000),
+                    blurRadius: 16,
+                    offset: Offset(0, 8),
+                  ),
+                ],
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Cover(
+              itemId: book.item.id,
+              version: book.item.updatedAt,
+              hasCover: book.item.hasCover,
+              radius: Corner.coverHero,
+              heroTag: 'cover-${book.item.id}',
+            ),
           if (player.sleep != null)
             Positioned(
               left: 0,
@@ -500,7 +528,8 @@ class _BigCover extends StatelessWidget {
         ],
       ),
     ),
-  );
+    );
+  }
 }
 
 class _Controls extends StatelessWidget {
@@ -698,16 +727,20 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
   }
 
   Widget _chapterList(BookPlayer player, LoadedBook book) =>
-      ValueListenableBuilder(
-        valueListenable: player.position,
-        // The list itself only depends on which chapter is playing.
-        builder: (context, _, _) => _ChapterList(
-          player: player,
-          book: book,
-          current: player.chapter,
-          controller: _scroll,
-          rowHeight: PlayerLists.rowHeight,
-          onChosen: widget.onChosen,
+      StreamBuilder<List<BookmarkRow>>(
+        stream: _saved,
+        builder: (context, snap) => ValueListenableBuilder(
+          valueListenable: player.position,
+          // The list itself only depends on which chapter is playing or bookmark count.
+          builder: (context, _, _) => _ChapterList(
+            player: player,
+            book: book,
+            current: player.chapter,
+            bookmarks: snap.data ?? const [],
+            controller: _scroll,
+            rowHeight: PlayerLists.rowHeight,
+            onChosen: widget.onChosen,
+          ),
         ),
       );
 
@@ -1099,6 +1132,7 @@ class _ChapterList extends StatefulWidget {
     required this.book,
     required this.current,
     required this.rowHeight,
+    this.bookmarks = const [],
     this.controller,
     this.onChosen,
   });
@@ -1106,6 +1140,7 @@ class _ChapterList extends StatefulWidget {
   final BookPlayer player;
   final LoadedBook book;
   final int current;
+  final List<BookmarkRow> bookmarks;
   final ScrollController? controller;
   final double rowHeight;
   final VoidCallback? onChosen;
@@ -1121,7 +1156,11 @@ class _ChapterListState extends State<_ChapterList> {
   void didUpdateWidget(_ChapterList old) {
     super.didUpdateWidget(old);
     // The position changes several times a second; the list does not.
-    if (old.current != widget.current || old.book != widget.book) _list = null;
+    if (old.current != widget.current ||
+        old.book != widget.book ||
+        old.bookmarks.length != widget.bookmarks.length) {
+      _list = null;
+    }
   }
 
   @override
@@ -1140,14 +1179,71 @@ class _ChapterListState extends State<_ChapterList> {
 
   Widget _chapter(BuildContext context, int i) {
     final c = widget.book.chapters[i];
-    return _Row(
-      title: c.title,
-      time: formatClock(c.endS - c.startS),
-      selected: i == widget.current,
-      onPressed: () {
-        unawaited(widget.player.goToChapter(i));
-        widget.onChosen?.call();
-      },
+    final active = i == widget.current;
+    final markCount = widget.bookmarks
+        .where((b) => b.timeS >= c.startS && b.timeS < c.endS)
+        .length;
+    final len = math.max(0.1, c.endS - c.startS);
+    return Stack(
+      children: [
+        _Row(
+          title: c.title,
+          time: active
+              ? formatDurationLeft(
+                  math.max(0.0, c.endS - widget.player.position.value),
+                  widget.player.speed,
+                )
+              : formatClock(len),
+          selected: active,
+          trailing: markCount == 0
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(right: Space.s2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Symbols.bookmark_rounded,
+                        size: 14,
+                        fill: 1,
+                        color: Colors.white70,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        '$markCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white70,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+          onPressed: () {
+            unawaited(widget.player.goToChapter(i));
+            widget.onChosen?.call();
+          },
+        ),
+        if (active)
+          Positioned(
+            left: Space.s3,
+            right: Space.s3,
+            bottom: 2,
+            child: ValueListenableBuilder<double>(
+              valueListenable: widget.player.position,
+              builder: (context, pos, _) => ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: ((pos - c.startS) / len).clamp(0.0, 1.0),
+                  minHeight: 2.5,
+                  backgroundColor: Colors.white12,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
