@@ -20,7 +20,96 @@ final playerProvider = Provider<BookPlayer?>(
   (ref) => ref.watch(sessionProvider)?.player,
 );
 
-/// The floating frosted bar at the bottom while a book is loaded.
+/// True on Android and iOS (phones, tablets, and foldables).
+bool isMobilePlatform(BuildContext context) {
+  final platform = Theme.of(context).platform;
+  return platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+}
+
+/// Compact circular cover button on mobile to reopen the full player without
+/// stealing vertical height from a persistent MiniPlayer bar.
+class NowPlayingOrb extends ConsumerWidget {
+  const NowPlayingOrb({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!isMobilePlatform(context)) return const SizedBox.shrink();
+    final player = ref.watch(playerProvider);
+    final session = ref.watch(sessionProvider);
+    if (player == null || session == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final book = player.book;
+        if (book == null) return const SizedBox.shrink();
+        final ringColor = player.playing
+            ? context.colors.accent
+            : context.colors.textTertiary;
+        return Semantics(
+          button: true,
+          label: 'Open player, ${book.item.title}',
+          excludeSemantics: true,
+          child: Tooltip(
+            message: 'Open player',
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              elevation: 6,
+              shadowColor: Colors.black54,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => unawaited(openNowPlaying(context)),
+                child: SizedBox.square(
+                  dimension: 52,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.colors.raised,
+                          ),
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: ValueListenableBuilder(
+                          valueListenable: player.position,
+                          builder: (context, position, _) =>
+                              CircularProgressIndicator(
+                                value: book.duration > 0
+                                    ? (position / book.duration).clamp(0.0, 1.0)
+                                    : 0,
+                                strokeWidth: 2.5,
+                                color: ringColor,
+                                backgroundColor: context.colors.separator,
+                              ),
+                        ),
+                      ),
+                      ClipOval(
+                        child: SizedBox.square(
+                          dimension: 42,
+                          child: Cover(
+                            itemId: book.item.id,
+                            version: book.item.updatedAt,
+                            hasCover: book.item.hasCover,
+                            radius: 21,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The floating frosted bar at the bottom while a book is loaded (desktop only).
 class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key});
 
@@ -34,6 +123,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (isMobilePlatform(context)) return const SizedBox.shrink();
     final player = ref.watch(playerProvider);
     final session = ref.watch(sessionProvider);
     if (player == null || session == null) return const SizedBox.shrink();

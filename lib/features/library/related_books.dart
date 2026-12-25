@@ -455,6 +455,7 @@ class RelatedScreen extends ConsumerWidget {
     );
     return Scaffold(
       bottomNavigationBar: const MiniPlayer(),
+      floatingActionButton: const NowPlayingOrb(),
       body: SafeArea(
         child: CustomScrollView(
           slivers: [

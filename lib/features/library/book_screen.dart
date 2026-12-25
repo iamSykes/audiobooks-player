@@ -20,6 +20,7 @@ import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../downloads/download_button.dart';
 import '../player/mini_player.dart';
+import '../player/now_playing_screen.dart';
 import 'cover.dart';
 import 'library_queries.dart';
 import 'related_books.dart';
@@ -94,6 +95,7 @@ class BookScreen extends ConsumerWidget {
         : null;
     return Scaffold(
       bottomNavigationBar: const MiniPlayer(),
+      floatingActionButton: const NowPlayingOrb(),
       body: Stack(
         children: [
           if (coverFuture != null)
@@ -357,23 +359,28 @@ class _About extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerProvider);
     final rating = ref.watch(_ratingProvider(item.id)).value?.rating ?? 0;
-    final cover = Container(
-      width: wide ? 260 : 220,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Corner.coverHero),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.36),
-            blurRadius: 28,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: Cover(
-        itemId: item.id,
-        version: item.updatedAt,
-        hasCover: item.hasCover,
-        radius: Corner.coverHero,
+    final cover = GestureDetector(
+      onTap: player?.book?.item.id == item.id
+          ? () => unawaited(openNowPlaying(context))
+          : null,
+      child: Container(
+        width: wide ? 260 : 220,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Corner.coverHero),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.36),
+              blurRadius: 28,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        child: Cover(
+          itemId: item.id,
+          version: item.updatedAt,
+          hasCover: item.hasCover,
+          radius: Corner.coverHero,
+        ),
       ),
     );
     final header = _heroInfo(context, player, rating, centered: !wide);

@@ -12,11 +12,13 @@ import 'design/widgets.dart';
 import 'features/connect/connect_screen.dart';
 import 'features/downloads/downloads_screen.dart';
 import 'features/home/home_screen.dart';
+import 'features/library/cover.dart';
 import 'features/library/library_queries.dart';
 import 'features/library/library_screen.dart';
 import 'features/library/shelf_actions.dart';
 import 'features/library/shelf_screen.dart';
 import 'features/player/mini_player.dart';
+import 'features/player/now_playing_screen.dart';
 import 'features/player/player_keys.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/recommended/recommended_screen.dart';
@@ -210,8 +212,10 @@ class _ShellState extends ConsumerState<Shell> {
         ),
       );
     }
+    final mobile = isMobilePlatform(context);
     if (width < 600) {
       return Scaffold(
+        floatingActionButton: const NowPlayingOrb(),
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -287,63 +291,166 @@ class _ShellState extends ConsumerState<Shell> {
     }
     final collapsed = _collapsed ?? width < 1024;
     return Scaffold(
-      body: Row(
-        children: [
-          AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 380),
-            curve: Curves.easeOutCubic,
-            width: collapsed ? 72 : 240,
-            decoration: BoxDecoration(
-              color: context.colors.sidebar,
-              border: Border(
-                right: BorderSide(color: context.colors.separator),
-              ),
-            ),
-            padding: const EdgeInsets.all(Space.s3),
-            child: Column(
-              children: [
-                _SideItem(
-                  icon: Symbols.dock_to_right_rounded,
-                  label: collapsed ? 'Show sidebar' : 'Hide sidebar',
-                  showLabel: false,
-                  selected: false,
-                  onPressed: () => setState(() => _collapsed = !collapsed),
+      body: SafeArea(
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 380),
+              curve: Curves.easeOutCubic,
+              width: collapsed ? 72 : 240,
+              decoration: BoxDecoration(
+                color: context.colors.sidebar,
+                border: Border(
+                  right: BorderSide(color: context.colors.separator),
                 ),
-                for (final (i, (icon, label)) in _places.indexed) ...[
-                  if (i == _settings) ...[
-                    if (!collapsed) const Expanded(child: _SidebarShelves())
-                    else const Spacer(),
+              ),
+              padding: const EdgeInsets.all(Space.s3),
+              child: Column(
+                children: [
+                  _SideItem(
+                    icon: Symbols.dock_to_right_rounded,
+                    label: collapsed ? 'Show sidebar' : 'Hide sidebar',
+                    showLabel: false,
+                    selected: false,
+                    onPressed: () => setState(() => _collapsed = !collapsed),
+                  ),
+                  for (final (i, (icon, label)) in _places.indexed) ...[
+                    if (i == _settings) ...[
+                      if (!collapsed)
+                        const Expanded(child: _SidebarShelves())
+                      else
+                        const Spacer(),
+                      if (mobile) _PlayingSideItem(showLabel: !collapsed),
+                      if (!mobile)
+                        _SideItem(
+                          icon: Symbols.picture_in_picture_alt_rounded,
+                          label: 'Mini window',
+                          showLabel: !collapsed,
+                          selected: false,
+                          onPressed: () => _toggleCompact(),
+                        ),
+                    ],
                     _SideItem(
-                      icon: Symbols.picture_in_picture_alt_rounded,
-                      label: 'Mini window',
+                      icon: icon,
+                      label: label,
                       showLabel: !collapsed,
-                      selected: false,
-                      onPressed: () => _toggleCompact(),
+                      selected: _index == i,
+                      onPressed: () => _go(i),
                     ),
                   ],
-                  _SideItem(
-                    icon: icon,
-                    label: label,
-                    showLabel: !collapsed,
-                    selected: _index == i,
-                    onPressed: () => _go(i),
-                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-          Expanded(
-            child: Column(
-              children: [
-                Expanded(child: page),
-                const MiniPlayer(),
-              ],
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(child: page),
+                  const MiniPlayer(),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Compact Now Playing item inside the sidebar rail on mobile foldables/tablets
+/// so users can reopen the full player with one tap and no floating overlay.
+class _PlayingSideItem extends ConsumerWidget {
+  const _PlayingSideItem({required this.showLabel});
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final player = ref.watch(playerProvider);
+    if (player == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final book = player.book;
+        if (book == null) return const SizedBox.shrink();
+        final ringColor = player.playing
+            ? context.colors.accent
+            : context.colors.textTertiary;
+        final thumb = SizedBox.square(
+          dimension: 28,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: ValueListenableBuilder(
+                  valueListenable: player.position,
+                  builder: (context, position, _) => CircularProgressIndicator(
+                    value: book.duration > 0
+                        ? (position / book.duration).clamp(0.0, 1.0)
+                        : 0,
+                    strokeWidth: 2,
+                    color: ringColor,
+                    backgroundColor: context.colors.separator,
+                  ),
+                ),
+              ),
+              ClipOval(
+                child: SizedBox.square(
+                  dimension: 22,
+                  child: Cover(
+                    itemId: book.item.id,
+                    version: book.item.updatedAt,
+                    hasCover: book.item.hasCover,
+                    radius: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: Space.s1),
+          child: Tooltip(
+            message: showLabel ? '' : book.item.title,
+            excludeFromSemantics: true,
+            child: Pressable(
+              label: 'Open player, ${book.item.title}',
+              onPressed: () => unawaited(openNowPlaying(context)),
+              child: SizedBox(
+                height: 40,
+                width: double.infinity,
+                child: ClipRect(
+                  child: Row(
+                    mainAxisAlignment: showLabel
+                        ? MainAxisAlignment.start
+                        : MainAxisAlignment.center,
+                    children: [
+                      if (showLabel) const SizedBox(width: Space.s2),
+                      thumb,
+                      if (showLabel)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: Space.s3),
+                            child: Text(
+                              book.item.title,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.type.callout.copyWith(
+                                color: context.colors.accent,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

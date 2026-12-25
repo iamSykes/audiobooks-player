@@ -1116,4 +1116,25 @@ void main() {
     await signIn(tester);
     expect(find.textContaining('sign in again'), findsNothing);
   });
+
+  appTest('galaxy fold unfolded uses rail and two-pane player without mini player', (
+    tester,
+  ) async {
+    server.audio['dune'] = [(File('one.mp3'), 75600)];
+    await open(tester, const Size(880, 920));
+    await signIn(tester);
+    // Desktop-only Mini window button stays hidden on mobile foldables.
+    expect(find.bySemanticsLabel('Mini window'), findsNothing);
+    await tester.tap(find.text('Dune'));
+    await settle(tester, until: find.text('Resume'));
+    await tester.tap(find.text('Resume'));
+    await settle(tester, until: find.text('Pause'));
+    // Full MiniPlayer bar is hidden on mobile; compact NowPlayingOrb opens player.
+    expect(find.byTooltip('Skip back 15 seconds'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Open player, Dune'));
+    await settle(tester, until: find.byTooltip('Close player'));
+    // Unfolded inner display shows Player + Chapters side-by-side.
+    expect(find.text('Chapter 12'), findsAtLeastNWidgets(1));
+    expect(find.byTooltip('Hide chapters panel'), findsOneWidget);
+  }, platform: TargetPlatform.android);
 }

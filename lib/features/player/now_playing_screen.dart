@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -111,7 +112,31 @@ class NowPlayingScreen extends ConsumerWidget {
     VoidCallback close,
   ) => LayoutBuilder(
     builder: (context, box) {
-      if (box.maxWidth >= 840) return _WidePlayer(player, book, close);
+      final size = MediaQuery.sizeOf(context);
+      final hinges = MediaQuery.displayFeaturesOf(context).where(
+        (f) =>
+            f.type == ui.DisplayFeatureType.hinge ||
+            f.type == ui.DisplayFeatureType.fold,
+      );
+      ui.DisplayFeature? horizontalHinge;
+      ui.DisplayFeature? verticalHinge;
+      for (final h in hinges) {
+        if (h.bounds.width > h.bounds.height &&
+            h.bounds.top > 120 &&
+            h.bounds.bottom < size.height - 120) {
+          horizontalHinge = h;
+        } else if (h.bounds.height >= h.bounds.width &&
+            h.bounds.left > 160 &&
+            h.bounds.right < size.width - 160) {
+          verticalHinge = h;
+        }
+      }
+      if (horizontalHinge != null) {
+        return _TabletopPlayer(player, book, close, hinge: horizontalHinge);
+      }
+      if (verticalHinge != null || box.maxWidth >= 680) {
+        return _WidePlayer(player, book, close, verticalHinge: verticalHinge);
+      }
       final header = Padding(
         padding: const EdgeInsets.all(Space.s2),
         child: Row(
@@ -199,13 +224,147 @@ class NowPlayingScreen extends ConsumerWidget {
   }
 }
 
-/// Fills the window with the cover and the controls. Chapters and bookmarks
-/// are further down.
-class _WidePlayer extends ConsumerStatefulWidget {
-  const _WidePlayer(this.player, this.book, this.close);
+/// Half-folded horizontal hinge (Flex / Tabletop mode): cover on top half,
+/// transport controls on the flat bottom half.
+class _TabletopPlayer extends StatelessWidget {
+  const _TabletopPlayer(this.player, this.book, this.close, {required this.hinge});
   final BookPlayer player;
   final LoadedBook book;
   final VoidCallback close;
+  final ui.DisplayFeature hinge;
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.paddingOf(context).top;
+    final topHeight = (hinge.bounds.top - topPad).clamp(160.0, double.infinity);
+    final gap = math.max(Space.s4, hinge.bounds.height);
+    return Column(
+      children: [
+        SizedBox(
+          height: topHeight,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(Space.s2),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Close player',
+                      onPressed: close,
+                      icon: const Icon(
+                        Symbols.keyboard_arrow_down_rounded,
+                        size: 30,
+                      ),
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: _ChapterPill(
+                          player,
+                          book,
+                          onTap: () => unawaited(
+                            showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              useSafeArea: true,
+                              backgroundColor: context.colors.raised,
+                              builder: (context) => Theme(
+                                data: buildTheme(Brightness.dark),
+                                child: SizedBox(
+                                  height:
+                                      MediaQuery.sizeOf(context).height * 0.6,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(Space.s4),
+                                    child: PlayerLists(
+                                      player,
+                                      onChosen: () =>
+                                          Navigator.of(context).pop(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Chapters and bookmarks',
+                      onPressed: () => unawaited(
+                        showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
+                          backgroundColor: context.colors.raised,
+                          builder: (context) => Theme(
+                            data: buildTheme(Brightness.dark),
+                            child: SizedBox(
+                              height: MediaQuery.sizeOf(context).height * 0.6,
+                              child: Padding(
+                                padding: const EdgeInsets.all(Space.s4),
+                                child: PlayerLists(
+                                  player,
+                                  onChosen: () => Navigator.of(context).pop(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Symbols.format_list_bulleted_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: LayoutBuilder(
+                    builder: (context, box) => _BigCover(
+                      player,
+                      book,
+                      size: math.max(
+                        120,
+                        math.min(300.0, math.min(box.maxWidth - 48, box.maxHeight - 16)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: gap),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Space.s6,
+                vertical: Space.s3,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: _Controls(player, book),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Fills the window with the cover and the controls. Chapters and bookmarks
+/// sit beside it on foldables/desktops, or further down when toggled off.
+class _WidePlayer extends ConsumerStatefulWidget {
+  const _WidePlayer(
+    this.player,
+    this.book,
+    this.close, {
+    this.verticalHinge,
+  });
+  final BookPlayer player;
+  final LoadedBook book;
+  final VoidCallback close;
+  final ui.DisplayFeature? verticalHinge;
 
   @override
   ConsumerState<_WidePlayer> createState() => _WidePlayerState();
@@ -280,8 +439,18 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
     final bookmarks =
         ref.watch(_bookBookmarksProvider(book.item.id)).value ?? const [];
     final width = MediaQuery.sizeOf(context).width;
-    final canDrawer = width >= 1100;
+    final hinge = widget.verticalHinge;
+    final canDrawer = hinge != null || width >= 740;
     final showDrawer = canDrawer && (_drawerOpen ?? true);
+    final drawerWidth = hinge != null
+        ? math.max(
+            240.0,
+            width - hinge.bounds.right - MediaQuery.paddingOf(context).right - Space.s5,
+          )
+        : width >= 1100
+        ? 340.0
+        : (width * 0.42).clamp(270.0, 330.0);
+    final hingeGap = hinge == null ? 0.0 : math.max(Space.s4, hinge.bounds.width);
     return Column(
       children: [
         Padding(
@@ -327,14 +496,23 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, box) {
-                    final side = EdgeInsets.symmetric(
-                      horizontal:
-                          Space.s10 + math.max(0, (box.maxWidth - 1200) / 2),
-                    );
-                    final cover = math.min(
-                      440.0,
-                      math.min(box.maxWidth * 0.4, box.maxHeight - 100),
-                    );
+                    final sideBySide = box.maxWidth >= 680;
+                    final side = sideBySide
+                        ? EdgeInsets.symmetric(
+                            horizontal:
+                                Space.s10 +
+                                math.max(0, (box.maxWidth - 1200) / 2),
+                          )
+                        : const EdgeInsets.symmetric(horizontal: Space.s6);
+                    final cover = sideBySide
+                        ? math.min(
+                            440.0,
+                            math.min(box.maxWidth * 0.4, box.maxHeight - 100),
+                          )
+                        : math.min(
+                            300.0,
+                            math.min(box.maxWidth - 48, box.maxHeight * 0.40),
+                          );
                     return Material(
                       type: MaterialType.transparency,
                       child: PullToClose(
@@ -348,18 +526,43 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                                   minHeight: box.maxHeight,
                                 ),
                                 child: Padding(
-                                  padding: side.copyWith(bottom: Space.s10),
-                                  child: Row(
-                                    children: [
-                                      _BigCover(
-                                        player,
-                                        book,
-                                        size: math.max(160, cover),
-                                      ),
-                                      const SizedBox(width: Space.s12),
-                                      Expanded(child: _Controls(player, book)),
-                                    ],
+                                  padding: side.copyWith(
+                                    bottom: sideBySide ? Space.s10 : Space.s6,
                                   ),
+                                  child: sideBySide
+                                      ? Row(
+                                          children: [
+                                            _BigCover(
+                                              player,
+                                              book,
+                                              size: math.max(160, cover),
+                                            ),
+                                            const SizedBox(width: Space.s12),
+                                            Expanded(
+                                              child: _Controls(player, book),
+                                            ),
+                                          ],
+                                        )
+                                      : Center(
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 460,
+                                            ),
+                                            child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                _BigCover(
+                                                  player,
+                                                  book,
+                                                  size: math.max(140, cover),
+                                                ),
+                                                const SizedBox(height: Space.s6),
+                                                _Controls(player, book),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                 ),
                               ),
                             ),
@@ -424,9 +627,10 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                   },
                 ),
               ),
-              if (showDrawer)
+              if (showDrawer) ...[
+                if (hingeGap > 0) SizedBox(width: hingeGap),
                 Container(
-                  width: 340,
+                  width: drawerWidth,
                   margin: const EdgeInsets.fromLTRB(
                     0,
                     Space.s2,
@@ -441,6 +645,7 @@ class _WidePlayerState extends ConsumerState<_WidePlayer> {
                   ),
                   child: PlayerLists(player),
                 ),
+              ],
             ],
           ),
         ),
