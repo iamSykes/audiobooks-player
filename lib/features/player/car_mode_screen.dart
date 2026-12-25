@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import 'mini_player.dart';
@@ -26,6 +29,8 @@ class CarModeScreen extends ConsumerStatefulWidget {
 
 class _CarModeScreenState extends ConsumerState<CarModeScreen> {
   static const _screenChannel = MethodChannel('audiobooks/screen');
+  String? _coverKey;
+  Future<File?>? _coverFile;
 
   @override
   void initState() {
@@ -47,60 +52,116 @@ class _CarModeScreenState extends ConsumerState<CarModeScreen> {
     }
   }
 
+  Future<File?>? _coverFor(Session? session, String id, int version, bool hasCover) {
+    if (!hasCover || session == null) return null;
+    final key = '$id:$version';
+    if (_coverKey != key) {
+      _coverKey = key;
+      _coverFile = session.covers.get(id, version);
+    }
+    return _coverFile;
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = ref.watch(playerProvider);
+    final session = ref.watch(sessionProvider);
     if (player == null) return const Scaffold(backgroundColor: Colors.black);
     return Theme(
       data: buildTheme(Brightness.dark),
       child: Scaffold(
         backgroundColor: const Color(0xFF0A0B0D),
-        body: SafeArea(
-          child: ListenableBuilder(
-            listenable: player,
-            builder: (context, _) {
-              final book = player.book;
-              if (book == null) {
-                return Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'No book loaded',
-                        style: TextStyle(color: Colors.white, fontSize: 22),
+        body: ListenableBuilder(
+          listenable: player,
+          builder: (context, _) {
+            final book = player.book;
+            final coverFuture = book == null
+                ? null
+                : _coverFor(
+                    session,
+                    book.item.id,
+                    book.item.updatedAt,
+                    book.item.hasCover,
+                  );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (coverFuture != null)
+                  Positioned.fill(
+                    child: ClipRect(
+                      child: FutureBuilder<File?>(
+                        future: coverFuture,
+                        builder: (context, snap) {
+                          final file = snap.data;
+                          if (file == null) return const SizedBox.shrink();
+                          return Opacity(
+                            opacity: 0.25,
+                            child: Transform.scale(
+                              scale: 1.15,
+                              child: ImageFiltered(
+                                imageFilter: ui.ImageFilter.blur(
+                                  sigmaX: 28,
+                                  sigmaY: 28,
+                                ),
+                                child: Image.file(
+                                  file,
+                                  fit: BoxFit.cover,
+                                  excludeFromSemantics: true,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (context, _, _) =>
+                                      const SizedBox.shrink(),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                      const SizedBox(height: Space.s6),
-                      FilledButton.icon(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Symbols.close_rounded),
-                        label: const Text('Exit Car Mode'),
-                      ),
-                    ],
+                    ),
                   ),
-                );
-              }
-              return Padding(
-                padding: const EdgeInsets.all(Space.s6),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Symbols.directions_car_rounded,
-                          color: Colors.white70,
-                          size: 28,
-                        ),
-                        const SizedBox(width: Space.s2),
-                        const Text(
-                          'CAR MODE',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            fontSize: 16,
+                SafeArea(
+                  child: book == null
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'No book loaded',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                ),
+                              ),
+                              const SizedBox(height: Space.s6),
+                              FilledButton.icon(
+                                onPressed: () => Navigator.of(context).pop(),
+                                icon: const Icon(Symbols.close_rounded),
+                                label: const Text('Exit Car Mode'),
+                              ),
+                            ],
                           ),
-                        ),
-                        const Spacer(),
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.all(Space.s6),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Symbols.directions_car_rounded,
+                                    color: Colors.white70,
+                                    size: 28,
+                                  ),
+                                  const SizedBox(width: Space.s2),
+                                  const Text(
+                                    'CAR MODE',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.4,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                  const Spacer(),
                         FilledButton.tonalIcon(
                           onPressed: () => Navigator.of(context).pop(),
                           icon: const Icon(Symbols.close_rounded, size: 22),
@@ -238,12 +299,14 @@ class _CarModeScreenState extends ConsumerState<CarModeScreen> {
                     const SizedBox(height: Space.s4),
                   ],
                 ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  ),
+);
   }
 }
 
