@@ -178,4 +178,117 @@ void main() {
     expect(sequenceIn('Dune Chronicles #2', 'Dune'), isNull);
     expect(sequenceIn(null, 'Dune'), isNull);
   });
+
+  test('becauseYouRead returns null before finishing a book', () async {
+    add('u1', author: 'Ann Lee', genres: ['Fantasy']);
+    await library.syncAll();
+    expect(await queries.becauseYouRead(client.clock.now).first, isNull);
+  });
+
+  test(
+    'becauseYouRead ranks next in series, author, narrator, then genre',
+    () async {
+      add(
+        'seed',
+        title: 'Dune',
+        author: 'Frank Herbert',
+        narrator: 'Scott Brick',
+        series: [('Dune Saga', '1')],
+        genres: ['Sci-Fi'],
+      );
+      add(
+        'next',
+        title: 'Dune Messiah',
+        author: 'Frank Herbert',
+        narrator: 'Other Voice',
+        series: [('Dune Saga', '2')],
+        genres: ['Sci-Fi'],
+      );
+      add(
+        'same_author',
+        title: 'Dosadi Experiment',
+        author: 'Frank Herbert',
+        genres: ['Mystery'],
+      );
+      add(
+        'same_narrator',
+        title: 'Narrated Pick',
+        author: 'Someone Else',
+        narrator: 'Scott Brick',
+        genres: ['Mystery'],
+      );
+      add(
+        'same_genre',
+        title: 'Space Pick',
+        author: 'Another Writer',
+        genres: ['Sci-Fi'],
+      );
+      add(
+        'planned_book',
+        title: 'Already Planned',
+        author: 'Frank Herbert',
+        genres: ['Sci-Fi'],
+      );
+      finished('seed');
+      server.setPlanned(['planned_book']);
+      await library.syncAll();
+
+      final rec = await queries.becauseYouRead(client.clock.now).first;
+      expect(rec, isNotNull);
+      expect(rec!.seedId, 'seed');
+      expect(rec.seedTitle, 'Dune');
+      expect([
+        for (final (b, reason) in rec.books) (b.id, reason),
+      ], [
+        ('next', 'Next in series'),
+        ('same_author', 'Same author'),
+        ('same_narrator', 'Same narrator'),
+        ('same_genre', 'Sci-Fi'),
+      ]);
+    },
+  );
+
+  test(
+    'becauseYouRead skips poorly rated seeds and falls back when a seed has no matches',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      add('good_old', title: 'Old Fav', author: 'Ann Lee', genres: ['Fantasy']);
+      add('match', title: 'New Match', author: 'Ann Lee', genres: ['Fantasy']);
+      add(
+        'bad_new',
+        title: 'Disliked Book',
+        author: 'Tom Dull',
+        genres: ['Thriller'],
+      );
+      add(
+        'bad_other',
+        title: 'Another Dull',
+        author: 'Tom Dull',
+        genres: ['Thriller'],
+      );
+      add(
+        'lonely_new',
+        title: 'Unique Memoir',
+        author: 'Solo Writer',
+        genres: ['Memoir'],
+      );
+      server.mediaProgress.add(
+        server.progress('good_old', finished: true, lastUpdate: now - 3000),
+      );
+      server.mediaProgress.add(
+        server.progress('lonely_new', finished: true, lastUpdate: now - 2000),
+      );
+      server.mediaProgress.add(
+        server.progress('bad_new', finished: true, lastUpdate: now - 1000),
+      );
+      await library.syncAll();
+      await NotesStore(db).save('bad_new', rating: 1);
+
+      final rec = await queries.becauseYouRead(client.clock.now).first;
+      expect(rec, isNotNull);
+      expect(rec!.seedId, 'good_old');
+      expect(rec.seedTitle, 'Old Fav');
+      expect([for (final (b, _) in rec.books) b.id], ['match']);
+    },
+  );
 }

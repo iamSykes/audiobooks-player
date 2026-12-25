@@ -14,6 +14,7 @@ import '../library/library_screen.dart';
 import '../player/mini_player.dart' show playerProvider;
 import '../player/player_controls.dart';
 import '../profile/profile_queries.dart';
+import '../recommended/recommender.dart';
 
 final _recentProvider = StreamProvider<List<Book>>(
   (ref) =>
@@ -35,11 +36,11 @@ final _plannedHomeProvider = StreamProvider<List<ShelfBook>>(
       const Stream.empty(),
 );
 
-final _completedHomeProvider = StreamProvider<List<ShelfBook>>(
-  (ref) =>
-      ref.watch(queriesProvider)?.shelf(PersonalShelf.completed, limit: 12) ??
-      const Stream.empty(),
-);
+final _becauseYouReadProvider = StreamProvider<BecauseYouRead?>((ref) {
+  final session = ref.watch(sessionProvider);
+  if (session == null) return const Stream.empty();
+  return session.queries.becauseYouRead(session.client.clock.now, limit: 12);
+});
 
 /// Where someone was, and what is new.
 class HomeScreen extends ConsumerWidget {
@@ -52,7 +53,7 @@ class HomeScreen extends ConsumerWidget {
     final started = ref.watch(_continueProvider);
     final recent = ref.watch(_recentProvider);
     final planned = ref.watch(_plannedHomeProvider).value ?? const [];
-    final completed = ref.watch(_completedHomeProvider).value ?? const [];
+    final because = ref.watch(_becauseYouReadProvider).value;
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = EdgeInsets.symmetric(horizontal: compact ? Space.s5 : 28);
     final current = started.value ?? const [], added = recent.value ?? const [];
@@ -120,10 +121,10 @@ class HomeScreen extends ConsumerWidget {
               child: _ShelfCarousel(books: planned, side: side),
             ),
           ],
-          if (completed.isNotEmpty) ...[
-            _heading(context, side, 'Recently finished'),
+          if (because != null && because.books.isNotEmpty) ...[
+            _heading(context, side, 'Because you read ${because.seedTitle}'),
             SliverToBoxAdapter(
-              child: _ShelfCarousel(books: completed, side: side),
+              child: _BecauseCarousel(items: because.books, side: side),
             ),
           ],
           const SliverPadding(padding: EdgeInsets.only(bottom: Space.s8)),
@@ -418,7 +419,7 @@ class _HeroResumeCard extends ConsumerWidget {
   }
 }
 
-/// Horizontal scrolling shelf carousel for Planned / Recently finished books.
+/// Horizontal scrolling shelf carousel for Planned books.
 class _ShelfCarousel extends StatelessWidget {
   const _ShelfCarousel({required this.books, required this.side});
   final List<ShelfBook> books;
@@ -434,58 +435,127 @@ class _ShelfCarousel extends StatelessWidget {
       separatorBuilder: (_, _) => const SizedBox(width: Space.s4),
       itemBuilder: (context, i) {
         final b = books[i];
-        return SizedBox(
-          width: 136,
-          child: Pressable(
-            radius: Corner.coverGrid,
-            color: Colors.transparent,
-            onPressed: () => openBook(context, b.id),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Stack(
-                  children: [
-                    Cover(
-                      itemId: b.id,
-                      version: b.version,
-                      hasCover: b.hasCover,
-                    ),
-                    if (b.downloaded)
-                      Positioned(
-                        right: 6,
-                        bottom: 6,
-                        child: CircleAvatar(
-                          radius: 10,
-                          backgroundColor: context.colors.canvas,
-                          child: Icon(
-                            Symbols.download_done_rounded,
-                            size: 13,
-                            color: context.colors.accent,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: Space.s2),
-                Text(
-                  b.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.type.subhead,
-                ),
-                Text(
-                  b.author ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.type.caption.copyWith(
-                    color: context.colors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
+        return _CarouselCard(
+          id: b.id,
+          version: b.version,
+          hasCover: b.hasCover,
+          downloaded: b.downloaded,
+          title: b.title,
+          author: b.author ?? '',
         );
       },
+    ),
+  );
+}
+
+/// Horizontal scrolling recommendations carousel ("Because you read ...").
+class _BecauseCarousel extends StatelessWidget {
+  const _BecauseCarousel({required this.items, required this.side});
+  final List<(Book, String)> items;
+  final EdgeInsets side;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return SizedBox(
+      height: 152 + 80 * scale.clamp(1.0, 2.2),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: side,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: Space.s4),
+        itemBuilder: (context, i) {
+          final (b, reason) = items[i];
+          return _CarouselCard(
+            id: b.id,
+            version: b.version,
+            hasCover: b.hasCover,
+            downloaded: b.downloaded,
+            title: b.title,
+            author: b.author ?? '',
+            reason: reason,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CarouselCard extends StatelessWidget {
+  const _CarouselCard({
+    required this.id,
+    required this.version,
+    required this.hasCover,
+    required this.downloaded,
+    required this.title,
+    required this.author,
+    this.reason,
+  });
+
+  final String id;
+  final int version;
+  final bool hasCover;
+  final bool downloaded;
+  final String title;
+  final String author;
+  final String? reason;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 136,
+    child: Pressable(
+      radius: Corner.coverGrid,
+      color: Colors.transparent,
+      onPressed: () => openBook(context, id),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Stack(
+            children: [
+              Cover(itemId: id, version: version, hasCover: hasCover),
+              if (downloaded)
+                Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: CircleAvatar(
+                    radius: 10,
+                    backgroundColor: context.colors.canvas,
+                    child: Icon(
+                      Symbols.download_done_rounded,
+                      size: 13,
+                      color: context.colors.accent,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: Space.s2),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.type.subhead,
+          ),
+          Text(
+            author,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.type.caption.copyWith(
+              color: context.colors.textSecondary,
+            ),
+          ),
+          if (reason != null)
+            Text(
+              reason!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.type.caption.copyWith(
+                color: context.colors.accent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }
