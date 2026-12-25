@@ -64,6 +64,10 @@ class BookPlayer extends ChangeNotifier {
   static const smartRewindKey = 'smart_rewind';
   static const voiceBoostKey = 'voice_boost';
   static const skipSilenceKey = 'skip_silence';
+  static const eqKey = 'eq_preset';
+  static const monoAudioKey = 'mono_audio';
+  static const shakeToExtendKey = 'shake_to_extend';
+  static const autoSleepMinutesKey = 'auto_sleep_minutes';
   static const _saveEvery = 5, _sendEvery = 15;
   static const _fade = Duration(seconds: 20);
 
@@ -126,6 +130,20 @@ class BookPlayer extends ChangeNotifier {
 
   bool get skipSilence => _skipSilence;
   bool _skipSilence = false;
+
+  bool get monoAudio => _monoAudio;
+  bool _monoAudio = false;
+
+  EqPreset get eqPreset => _eqPreset;
+  EqPreset _eqPreset = EqPreset.flat;
+
+  bool get shakeToExtend => _shakeToExtend;
+  bool _shakeToExtend = true;
+
+  /// Minutes of zero user interaction before pausing playback (0 = off).
+  int get autoSleepMinutes => _autoSleepMinutes;
+  int _autoSleepMinutes = 0;
+  DateTime _lastInteraction = DateTime.now();
 
   bool get smartRewind => _smartRewind;
   bool _smartRewind = false;
@@ -231,6 +249,11 @@ class BookPlayer extends ChangeNotifier {
     final smartRewindPref = await _store.setting(smartRewindKey);
     final voiceBoostPref = await _store.setting(voiceBoostKey);
     final skipSilencePref = await _store.setting(skipSilenceKey);
+    final eqPref =
+        await _store.setting('$eqKey:$itemId') ?? await _store.setting(eqKey);
+    final monoPref = await _store.setting(monoAudioKey);
+    final shakePref = await _store.setting(shakeToExtendKey);
+    final autoSleepPref = await _store.setting(autoSleepMinutesKey);
     final saved = await _store.progress(itemId);
     if (turn != _turn || _shutDown) return false;
 
@@ -254,6 +277,14 @@ class BookPlayer extends ChangeNotifier {
     _smartRewind = smartRewindPref == '1';
     _voiceBoost = voiceBoostPref == '1';
     _skipSilence = skipSilencePref == '1';
+    _monoAudio = monoPref == '1';
+    _eqPreset = EqPreset.values.firstWhere(
+      (e) => e.name == eqPref,
+      orElse: () => EqPreset.flat,
+    );
+    _shakeToExtend = shakePref != '0';
+    _autoSleepMinutes = int.tryParse(autoSleepPref ?? '') ?? 0;
+    _lastInteraction = DateTime.now();
     _usingHls = false;
     _triedTranscode = false;
     otherDeviceActive.value = null;
@@ -319,6 +350,7 @@ class BookPlayer extends ChangeNotifier {
     _error = null;
     _attempt = 0;
     _brokeAt = null;
+    recordInteraction();
     // Ran out during a pause.
     if (_sleep?.until?.isBefore(DateTime.now()) ?? false) _sleep = null;
     notifyListeners();
@@ -418,6 +450,8 @@ class BookPlayer extends ChangeNotifier {
       await engine.open(tracks, index: index, offset: offset, speed: _speed);
       await engine.setVoiceBoost(_voiceBoost);
       await engine.setSkipSilence(_skipSilence);
+      await engine.setEqPreset(_eqPreset);
+      await engine.setMonoAudio(_monoAudio);
       if (turn != _turn || _shutDown) return;
       _opening = false;
       _sinceTick.reset();
@@ -543,6 +577,7 @@ class BookPlayer extends ChangeNotifier {
   /// Goes to [seconds]. With [undoable], the old spot is offered for a while.
   Future<void> seek(double seconds, {bool undoable = false}) async {
     if (_book == null) return;
+    recordInteraction();
     if (undoable) {
       _undo = position.value;
       _undoTimer?.cancel();
@@ -618,6 +653,7 @@ class BookPlayer extends ChangeNotifier {
     final book = _book;
     if (book == null) return;
     // In steps of 0.05, without rounding errors adding up.
+    recordInteraction();
     _speed = ((value * 20).round() / 20).clamp(minSpeed, maxSpeed);
     _hasCustomSpeed = true;
     notifyListeners();
@@ -661,6 +697,40 @@ class BookPlayer extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setEqPreset(EqPreset preset) async {
+    _eqPreset = preset;
+    final id = _book?.item.id;
+    if (id != null) await _store.saveSetting('$eqKey:$id', preset.name);
+    await _store.saveSetting(eqKey, preset.name);
+    await _engine?.setEqPreset(preset);
+    notifyListeners();
+  }
+
+  Future<void> setMonoAudio(bool enabled) async {
+    _monoAudio = enabled;
+    await _store.saveSetting(monoAudioKey, enabled ? '1' : '0');
+    await _engine?.setMonoAudio(enabled);
+    notifyListeners();
+  }
+
+  Future<void> setShakeToExtend(bool enabled) async {
+    _shakeToExtend = enabled;
+    await _store.saveSetting(shakeToExtendKey, enabled ? '1' : '0');
+    notifyListeners();
+  }
+
+  Future<void> setAutoSleepMinutes(int minutes) async {
+    _autoSleepMinutes = minutes.clamp(0, 240);
+    _lastInteraction = DateTime.now();
+    await _store.saveSetting(autoSleepMinutesKey, '$_autoSleepMinutes');
+    notifyListeners();
+  }
+
+  /// Resets the inactivity timer when the user interacts with playback.
+  void recordInteraction() {
+    _lastInteraction = DateTime.now();
+  }
+
   /// Called when a live progress event arrives from another device.
   void noteRemotePlayback(String itemId, {double? remotePosition}) {
     if (_book?.item.id != itemId || !_playing) return;
@@ -687,6 +757,7 @@ class BookPlayer extends ChangeNotifier {
   // ───────────────────────── Sleep timer ─────────────────────────
 
   void setSleep(SleepTimer? timer) {
+    recordInteraction();
     _sleep = timer;
     unawaited(_restoreVolume());
     notifyListeners();
@@ -694,6 +765,7 @@ class BookPlayer extends ChangeNotifier {
 
   /// Extends the active sleep timer, or starts a new one for [extra].
   void extendSleep(Duration extra) {
+    recordInteraction();
     final current = _sleep;
     final base = current?.until ?? DateTime.now();
     _sleep = SleepTimer.after(
@@ -776,6 +848,13 @@ class BookPlayer extends ChangeNotifier {
     }
     _count();
     _checkSleep();
+    if (_autoSleepMinutes > 0 &&
+        DateTime.now().difference(_lastInteraction) >=
+            Duration(minutes: _autoSleepMinutes)) {
+      _lastInteraction = DateTime.now();
+      unawaited(pause());
+      return;
+    }
     _ticks++;
     if (_opening) return;
     if (_ticks % _saveEvery == 0) unawaited(_save());
@@ -865,17 +944,23 @@ class BookPlayer extends ChangeNotifier {
     }
   }
 
-  /// Saves a bookmark here and returns its time.
-  Future<int?> addBookmark() async {
+  /// Saves a bookmark here and returns its time. Pass [note] to attach a custom
+  /// note, or [snippetSeconds] to label it as a clip range (e.g. 30s back).
+  Future<int?> addBookmark({String? note, int? snippetSeconds}) async {
     final book = _book;
     if (book == null) return null;
-    final time = position.value.floor();
-    await sync.addBookmark(
-      book.item.id,
-      time,
-      '${book.chapters[chapter].title}, ${formatClock(time.toDouble())}',
-    );
-    return time;
+    recordInteraction();
+    final end = position.value.floor();
+    final start = snippetSeconds == null
+        ? end
+        : math.max(0, end - snippetSeconds);
+    final label = note != null && note.trim().isNotEmpty
+        ? note.trim()
+        : snippetSeconds == null
+        ? '${book.chapters[chapter].title}, ${formatClock(end.toDouble())}'
+        : 'Clip ${formatClock(start.toDouble())}–${formatClock(end.toDouble())}';
+    await sync.addBookmark(book.item.id, start, label);
+    return start;
   }
 
   /// Saves the position and lets go of the audio and the database.

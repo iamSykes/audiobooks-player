@@ -127,8 +127,18 @@ class _ShellState extends ConsumerState<Shell> {
   /// Audible is not contacted before someone wants to see it.
   bool _wantsTrending = false;
   bool? _collapsed;
+  bool _compact = false;
   late final AppLifecycleListener _lifecycle;
   PlayerKeys? _keys;
+
+  Future<void> _toggleCompact() async {
+    final next = !_compact;
+    setState(() => _compact = next);
+    try {
+      await const MethodChannel('audiobooks/window')
+          .invokeMethod<void>('setCompact', {'enabled': next});
+    } catch (_) {}
+  }
 
   @override
   void initState() {
@@ -177,6 +187,26 @@ class _ShellState extends ConsumerState<Shell> {
         const SettingsScreen(),
       ],
     );
+    if (_compact) {
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: IconButton(
+                  tooltip: 'Exit compact mode',
+                  onPressed: _toggleCompact,
+                  icon: const Icon(Symbols.open_in_full_rounded),
+                ),
+              ),
+              const MiniPlayer(),
+            ],
+          ),
+        ),
+      );
+    }
     if (width < 600) {
       return Scaffold(
         body: SafeArea(
@@ -268,6 +298,13 @@ class _ShellState extends ConsumerState<Shell> {
                   if (i == _settings) ...[
                     if (!collapsed) const Expanded(child: _SidebarShelves())
                     else const Spacer(),
+                    _SideItem(
+                      icon: Symbols.picture_in_picture_alt_rounded,
+                      label: 'Mini window',
+                      showLabel: !collapsed,
+                      selected: false,
+                      onPressed: () => _toggleCompact(),
+                    ),
                   ],
                   _SideItem(
                     icon: icon,

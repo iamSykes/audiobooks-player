@@ -97,9 +97,35 @@ void FlutterWindow::SetUpMediaControls() {
     media_controls_->Update(info);
     result->Success();
   });
+
+  // Compact floating mini-window / Always-on-Top support for Windows.
+  window_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "audiobooks/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    HWND hwnd = GetHandle();
+    if (!hwnd) return result->Success();
+    const auto* map = std::get_if<EncodableMap>(call.arguments());
+    if (call.method_name() == "setTopMost" && map) {
+      bool top = Get<bool>(*map, "enabled");
+      SetWindowPos(hwnd, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      return result->Success();
+    }
+    if (call.method_name() == "setCompact" && map) {
+      bool compact = Get<bool>(*map, "enabled");
+      int w = compact ? 420 : 1200;
+      int h = compact ? 168 : 780;
+      SetWindowPos(hwnd, compact ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, w, h,
+                   SWP_NOMOVE | SWP_NOACTIVATE);
+      return result->Success();
+    }
+    result->NotImplemented();
+  });
 }
 
 void FlutterWindow::OnDestroy() {
+  window_channel_ = nullptr;
   media_channel_ = nullptr;
   media_controls_ = nullptr;
   if (flutter_controller_) {

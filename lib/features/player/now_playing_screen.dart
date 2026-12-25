@@ -520,11 +520,14 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
   );
   bool _bookmarks = false;
   String? _bookId;
+  String _bookmarkQuery = '';
+  final _bookmarkSearch = TextEditingController();
   Stream<List<BookmarkRow>>? _saved;
 
   @override
   void dispose() {
     _scroll.dispose();
+    _bookmarkSearch.dispose();
     super.dispose();
   }
 
@@ -534,6 +537,8 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
     if (book == null) return const SizedBox.shrink();
     if (_bookId != book.item.id) {
       _bookId = book.item.id;
+      _bookmarkQuery = '';
+      _bookmarkSearch.clear();
       _saved = ref.read(sessionProvider)?.queries.bookmarks(book.item.id);
     }
     return Column(
@@ -577,10 +582,53 @@ class _PlayerListsState extends ConsumerState<PlayerLists> {
       if (saved.isEmpty) {
         return const EmptyState('No bookmarks in this book yet.');
       }
-      return ListView.builder(
-        itemCount: saved.length,
-        itemBuilder: (context, i) =>
-            _bookmarkRow(player, saved[i], onChosen: widget.onChosen),
+      final q = _bookmarkQuery.trim().toLowerCase();
+      final filtered = q.isEmpty
+          ? saved
+          : saved
+                .where(
+                  (b) =>
+                      b.title.toLowerCase().contains(q) ||
+                      formatClock(b.timeS.toDouble()).toLowerCase().contains(q),
+                )
+                .toList();
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: Space.s2),
+            child: TextField(
+              controller: _bookmarkSearch,
+              onChanged: (v) => setState(() => _bookmarkQuery = v),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Search bookmarks',
+                prefixIcon: const Icon(Symbols.search_rounded, size: 18),
+                suffixIcon: q.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Symbols.close_rounded, size: 18),
+                        onPressed: () {
+                          _bookmarkSearch.clear();
+                          setState(() => _bookmarkQuery = '');
+                        },
+                      ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: filtered.isEmpty
+                ? const EmptyState('No bookmarks match that search.')
+                : ListView.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (context, i) => _bookmarkRow(
+                      player,
+                      filtered[i],
+                      onChosen: widget.onChosen,
+                    ),
+                  ),
+          ),
+        ],
       );
     },
   );
@@ -621,10 +669,26 @@ Widget _bookmarkRow(
     unawaited(player.seek(b.timeS.toDouble(), undoable: true));
     onChosen?.call();
   },
-  trailing: IconButton(
-    tooltip: 'Delete bookmark',
-    icon: const Icon(Symbols.delete_rounded, size: 20),
-    onPressed: () => player.sync.deleteBookmark(b.itemId, b.timeS),
+  trailing: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'Copy bookmark',
+        icon: const Icon(Symbols.content_copy_rounded, size: 18),
+        onPressed: () => unawaited(
+          Clipboard.setData(
+            ClipboardData(
+              text: '${formatClock(b.timeS.toDouble())} — ${b.title}',
+            ),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Delete bookmark',
+        icon: const Icon(Symbols.delete_rounded, size: 20),
+        onPressed: () => player.sync.deleteBookmark(b.itemId, b.timeS),
+      ),
+    ],
   ),
 );
 

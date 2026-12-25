@@ -5,19 +5,43 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
 
 // Shares its engine with the playback service, so audio goes on without a screen.
 class MainActivity : AudioServiceActivity() {
     private val installStatus = "dev.audiobooks.INSTALL_STATUS"
     private var pending: MethodChannel.Result? = null
+    private var shakeSink: EventChannel.EventSink? = null
+    private var sensorManager: SensorManager? = null
+    private var lastShakeAt = 0L
+
+    private val shakeListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val x = event.values[0]
+            val y = event.values[1]
+            val z = event.values[2]
+            val gForce = sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
+            val now = System.currentTimeMillis()
+            if (gForce > 2.3f && now - lastShakeAt > 1500L) {
+                lastShakeAt = now
+                shakeSink?.success(true)
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -42,6 +66,23 @@ class MainActivity : AudioServiceActivity() {
                     result.notImplemented()
                 }
             }
+        sensorManager = getSystemService(SENSOR_SERVICE) as? SensorManager
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "audiobooks/shake")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    shakeSink = events
+                    val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                    if (accel != null) {
+                        sensorManager?.registerListener(
+                            shakeListener, accel, SensorManager.SENSOR_DELAY_UI,
+                        )
+                    }
+                }
+                override fun onCancel(arguments: Any?) {
+                    shakeSink = null
+                    sensorManager?.unregisterListener(shakeListener)
+                }
+            })
     }
 
     /** Playing and downloading also work without it, only not visibly. */
@@ -56,6 +97,12 @@ class MainActivity : AudioServiceActivity() {
     override fun onStart() {
         super.onStart()
         App.opened(this)
+    }
+
+    override fun onDestroy() {
+        shakeSink = null
+        sensorManager?.unregisterListener(shakeListener)
+        super.onDestroy()
     }
 
     private fun install(apk: File, result: MethodChannel.Result) {

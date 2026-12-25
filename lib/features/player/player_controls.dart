@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../../playback/audio_engine.dart';
 import '../../playback/book_player.dart';
 import 'mini_player.dart' show playerProvider;
 
@@ -259,6 +260,37 @@ class _SpeedDialog extends StatelessWidget {
                         unawaited(player.setSkipSilence(!player.skipSilence)),
                   ),
                 ),
+                IntrinsicWidth(
+                  child: AppChip(
+                    label: 'Mono audio',
+                    selected: player.monoAudio,
+                    onPressed: () =>
+                        unawaited(player.setMonoAudio(!player.monoAudio)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.s3),
+            Text(
+              'EQ preset',
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: Space.s2),
+            Wrap(
+              spacing: Space.s2,
+              runSpacing: Space.s2,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final preset in EqPreset.values)
+                  IntrinsicWidth(
+                    child: AppChip(
+                      label: preset.label,
+                      selected: player.eqPreset == preset,
+                      onPressed: () => unawaited(player.setEqPreset(preset)),
+                    ),
+                  ),
               ],
             ),
             if (player.hasCustomSpeed)
@@ -357,24 +389,77 @@ class BookmarkButton extends StatelessWidget {
   final BookPlayer player;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Add bookmark',
-    icon: const Icon(Symbols.bookmark_add_rounded),
-    onPressed: () async {
-      final messenger = ScaffoldMessenger.of(context);
-      final time = await player.addBookmark();
-      if (time == null) return;
-      unawaited(HapticFeedback.mediumImpact());
-      messenger
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('Bookmark saved at ${formatClock(time.toDouble())}'),
-            duration: const Duration(seconds: 5),
-          ),
-        );
-    },
+  Widget build(BuildContext context) => GestureDetector(
+    onLongPress: () => unawaited(_showNoteDialog(context)),
+    child: IconButton(
+      tooltip: 'Add bookmark (hold for note/clip)',
+      icon: const Icon(Symbols.bookmark_add_rounded),
+      onPressed: () async {
+        final messenger = ScaffoldMessenger.of(context);
+        final time = await player.addBookmark();
+        if (time == null) return;
+        unawaited(HapticFeedback.mediumImpact());
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Bookmark saved at ${formatClock(time.toDouble())}',
+              ),
+              action: SnackBarAction(
+                label: 'Add note',
+                onPressed: () {
+                  if (context.mounted) unawaited(_showNoteDialog(context));
+                },
+              ),
+              duration: const Duration(seconds: 5),
+            ),
+          );
+      },
+    ),
   );
+
+  Future<void> _showNoteDialog(BuildContext context) async {
+    final controller = TextEditingController();
+    final choice = await showDialog<(String, int?)>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Bookmark note or clip'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Quote or note (optional)',
+                hintText: 'Save a thought for this timestamp…',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop((controller.text, 30)),
+            child: const Text('Save 30s clip'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop((controller.text, null)),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (choice == null) return;
+    final (note, snippet) = choice;
+    await player.addBookmark(note: note, snippetSeconds: snippet);
+  }
 }
 
 /// "Picked up from another device. You were at 1:02:10 here."

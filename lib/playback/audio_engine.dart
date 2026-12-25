@@ -35,6 +35,17 @@ class EngineFailed extends EngineEvent {
   const EngineFailed();
 }
 
+enum EqPreset {
+  flat('Flat'),
+  narration('Narration'),
+  bassReduce('Bass cut'),
+  bright('Bright'),
+  warm('Warm');
+
+  const EqPreset(this.label);
+  final String label;
+}
+
 /// Plays a list of files as one. There is one engine per platform.
 abstract interface class AudioEngine {
   Stream<EngineEvent> get events;
@@ -64,6 +75,12 @@ abstract interface class AudioEngine {
 
   /// Shortens long pauses in speech.
   Future<void> setSkipSilence(bool enabled);
+
+  /// Applies an EQ preset suited for speech or listening preference.
+  Future<void> setEqPreset(EqPreset preset);
+
+  /// Downmixes stereo audio to mono (useful for single-earbud listening).
+  Future<void> setMonoAudio(bool enabled);
 
   Future<void> dispose();
 }
@@ -310,13 +327,28 @@ class MpvEngine implements AudioEngine {
 
   bool _voiceBoost = false;
   bool _skipSilence = false;
+  bool _monoAudio = false;
+  EqPreset _eqPreset = EqPreset.flat;
 
   Future<void> _applyFilters() async {
     if (_disposed) return;
+    final eqFilter = switch (_eqPreset) {
+      EqPreset.flat => null,
+      EqPreset.narration =>
+        'lavfi=[highpass=f=110,equalizer=f=2800:width_type=o:width=1.4:g=4]',
+      EqPreset.bassReduce =>
+        'lavfi=[highpass=f=160,equalizer=f=120:width_type=o:width=1.2:g=-6]',
+      EqPreset.bright =>
+        'lavfi=[equalizer=f=4500:width_type=o:width=1.5:g=4]',
+      EqPreset.warm =>
+        'lavfi=[equalizer=f=220:width_type=o:width=1.2:g=3,equalizer=f=5000:width_type=o:width=1.5:g=-3]',
+    };
     final chain = [
       if (_voiceBoost) 'lavfi=[dynaudnorm=f=150:g=15:p=0.9]',
       if (_skipSilence)
         'lavfi=[silenceremove=stop_periods=-1:stop_duration=0.45:stop_threshold=-42dB]',
+      ?eqFilter,
+      if (_monoAudio) 'lavfi=[pan=mono|c0=0.5*c0+0.5*c1]',
     ].join(',');
     await _mpv.setProperty('af', chain);
   }
@@ -333,6 +365,18 @@ class MpvEngine implements AudioEngine {
   @override
   Future<void> setSkipSilence(bool enabled) async {
     _skipSilence = enabled;
+    await _applyFilters();
+  }
+
+  @override
+  Future<void> setEqPreset(EqPreset preset) async {
+    _eqPreset = preset;
+    await _applyFilters();
+  }
+
+  @override
+  Future<void> setMonoAudio(bool enabled) async {
+    _monoAudio = enabled;
     await _applyFilters();
   }
 

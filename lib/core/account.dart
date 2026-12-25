@@ -40,10 +40,15 @@ class Account {
   );
 }
 
-/// The signed-in account and app preferences. Holds no secrets.
+/// The signed-in account, saved server accounts, and app preferences. Holds no secrets.
 class AppState {
-  const AppState({this.account, this.theme = 'system'});
+  const AppState({
+    this.account,
+    this.savedAccounts = const [],
+    this.theme = 'system',
+  });
   final Account? account;
+  final List<Account> savedAccounts;
   final String theme;
 }
 
@@ -55,10 +60,19 @@ class AppStateStore {
   Future<AppState> load() async {
     try {
       final j = jsonDecode(await _file.readAsString()) as Json;
+      final active = j['account'] == null
+          ? null
+          : Account.fromJson(j['account'] as Json);
+      final saved = [
+        for (final entry in (j['savedAccounts'] as List? ?? const []))
+          if (entry is Json) Account.fromJson(entry),
+      ];
+      if (active != null && !saved.any((a) => a.id == active.id)) {
+        saved.insert(0, active);
+      }
       return AppState(
-        account: j['account'] == null
-            ? null
-            : Account.fromJson(j['account'] as Json),
+        account: active,
+        savedAccounts: saved,
         theme: j['theme'] as String? ?? 'system',
       );
     } on FileSystemException catch (_) {
@@ -71,10 +85,19 @@ class AppStateStore {
 
   Future<void> save(AppState s) async {
     await directory.create(recursive: true);
+    final saved = [
+      for (final a in s.savedAccounts) a,
+      if (s.account != null && !s.savedAccounts.any((a) => a.id == s.account!.id))
+        s.account!,
+    ];
     // Write beside it, then swap, so a crash cannot leave half a file.
     final temp = File('${_file.path}.tmp');
     await temp.writeAsString(
-      jsonEncode({'account': s.account?.toJson(), 'theme': s.theme}),
+      jsonEncode({
+        'account': s.account?.toJson(),
+        'savedAccounts': [for (final a in saved) a.toJson()],
+        'theme': s.theme,
+      }),
       flush: true,
     );
     await temp.rename(_file.path);

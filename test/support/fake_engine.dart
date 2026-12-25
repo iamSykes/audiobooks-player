@@ -62,7 +62,8 @@ class FakeEngine implements AudioEngine {
   @override
   Future<void> setSpeed(double speed) async => this.speed = speed;
 
-  bool voiceBoost = false, skipSilence = false;
+  bool voiceBoost = false, skipSilence = false, monoAudio = false;
+  EqPreset eqPreset = EqPreset.flat;
 
   @override
   Future<void> setVolume(double volume) async => this.volume = volume;
@@ -72,6 +73,12 @@ class FakeEngine implements AudioEngine {
 
   @override
   Future<void> setSkipSilence(bool enabled) async => skipSilence = enabled;
+
+  @override
+  Future<void> setEqPreset(EqPreset preset) async => eqPreset = preset;
+
+  @override
+  Future<void> setMonoAudio(bool enabled) async => monoAudio = enabled;
 
   @override
   Future<void> dispose() async {

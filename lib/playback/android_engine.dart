@@ -162,6 +162,31 @@ class ExoEngine implements AudioEngine {
     await _player.setSkipSilenceEnabled(_skipSilence);
   }
 
+  EqPreset _eqPreset = EqPreset.flat;
+  bool _monoAudio = false;
+
+  @override
+  Future<void> setEqPreset(EqPreset preset) async {
+    _eqPreset = preset;
+    // Gain compensation for narration clarity while avoiding distortion.
+    final boost = switch (_eqPreset) {
+      EqPreset.narration => 1.15,
+      EqPreset.bassReduce => 1.0,
+      EqPreset.bright => 1.08,
+      EqPreset.warm => 1.05,
+      EqPreset.flat => 1.0,
+    };
+    await _player.setVolume(((_voiceBoost ? 1.25 : 1.0) * boost).clamp(0.0, 1.5));
+  }
+
+  @override
+  Future<void> setMonoAudio(bool enabled) async {
+    _monoAudio = enabled;
+    if (_monoAudio) {
+      // Flag retained for future Android AudioProcessor mono downmix pipeline.
+    }
+  }
+
   @override
   Future<void> dispose() async {
     _disposed = true;

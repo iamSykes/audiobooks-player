@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../../playback/audio_engine.dart';
 import 'storage_section.dart';
 import 'update_section.dart';
 
@@ -87,6 +88,7 @@ class SettingsScreen extends ConsumerWidget {
         _Group('Playback', [_PlaybackPrefs(session)]),
         _Group('Goals & Notes Backup', [_GoalsAndBackup(session)]),
         _Group('Account', [
+          _SavedAccounts(session),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
@@ -241,6 +243,67 @@ class _PlaybackPrefs extends StatelessWidget {
             'Trims long pauses between sentences.',
             player.skipSilence,
             (on) => unawaited(player.setSkipSilence(on)),
+          ),
+          _toggle(
+            context,
+            'Mono audio',
+            'Combines stereo into one channel for single-earbud listening.',
+            player.monoAudio,
+            (on) => unawaited(player.setMonoAudio(on)),
+          ),
+          _toggle(
+            context,
+            'Shake phone to extend sleep',
+            'Adds +15 min to an active sleep timer when shaken (Android).',
+            player.shakeToExtend,
+            (on) => unawaited(player.setShakeToExtend(on)),
+          ),
+          const SizedBox(height: Space.s2),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('EQ preset', style: context.type.callout),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final preset in EqPreset.values)
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: preset.label,
+                          selected: player.eqPreset == preset,
+                          onPressed: () =>
+                              unawaited(player.setEqPreset(preset)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.s3),
+                Text(
+                  'Auto-sleep on inactivity',
+                  style: context.type.callout,
+                ),
+                const SizedBox(height: Space.s2),
+                Wrap(
+                  spacing: Space.s2,
+                  runSpacing: Space.s2,
+                  children: [
+                    for (final mins in const [0, 15, 30, 60, 90])
+                      IntrinsicWidth(
+                        child: AppChip(
+                          label: mins == 0 ? 'Off' : '${mins}m',
+                          selected: player.autoSleepMinutes == mins,
+                          onPressed: () =>
+                              unawaited(player.setAutoSleepMinutes(mins)),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -403,4 +466,51 @@ class _GoalsAndBackupState extends State<_GoalsAndBackup> {
       ),
     ],
   );
+}
+
+class _SavedAccounts extends ConsumerWidget {
+  const _SavedAccounts(this.session);
+  final Session session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = ref.watch(savedAccountsProvider);
+    final controller = ref.read(sessionProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final a in accounts)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(a.username, style: context.type.callout),
+            subtitle: Text(
+              '${a.baseUrl}',
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+            trailing: a.id == session.account.id
+                ? Text(
+                    'Active',
+                    style: context.type.caption.copyWith(
+                      color: context.colors.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                : TextButton(
+                    onPressed: () => unawaited(controller.switchAccount(a)),
+                    child: const Text('Switch'),
+                  ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => unawaited(controller.addServer()),
+            child: const Text('Add another server'),
+          ),
+        ),
+      ],
+    );
+  }
 }

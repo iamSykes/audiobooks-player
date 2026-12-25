@@ -185,6 +185,8 @@ void main() {
     expect(tabs.map((t) => (t.title, t.playable)), [
       ('Currently listening', false),
       ('Downloaded', false),
+      ('Planned to listen', false),
+      ('Recently added', false),
     ]);
     expect(await media.getChildren(CarLibrary.listening), isEmpty);
     final told = <Object>[];

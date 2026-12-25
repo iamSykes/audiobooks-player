@@ -13,7 +13,10 @@ import '../features/profile/profile_queries.dart';
 class CarLibrary {
   CarLibrary(this._queries, this._cover);
 
-  static const listening = 'listening', downloaded = 'downloaded';
+  static const listening = 'listening',
+      downloaded = 'downloaded',
+      planned = 'planned',
+      recent = 'recent';
   static const _package = 'dev.audiobooks.audiobooks';
 
   /// Nobody should scroll further than this while driving, and Android limits
@@ -35,6 +38,8 @@ class CarLibrary {
   static final tabs = [
     _tab(listening, 'Currently listening', 'ic_playing', _asList),
     _tab(downloaded, 'Downloaded', 'ic_downloaded', _asGrid),
+    _tab(planned, 'Planned to listen', 'ic_playing', _asList),
+    _tab(recent, 'Recently added', 'ic_downloaded', _asGrid),
   ];
 
   static MediaItem _tab(String id, String title, String icon, int style) =>
@@ -56,6 +61,22 @@ class CarLibrary {
         (b.id, b.title, b.author, b.hasCover, b.version, b.progress),
     ]),
     downloaded => _items(await _downloaded()),
+    planned => _items([
+      for (final b
+          in await _queries.shelf(PersonalShelf.planned, limit: _most).first)
+        (b.id, b.title, b.author, b.hasCover, b.version, b.progress),
+    ]),
+    recent => _items([
+      for (final b in await _queries.recentlyAdded(_most).first)
+        (
+          b.id,
+          b.title,
+          b.author,
+          b.hasCover,
+          b.version,
+          b.finished ? 1.0 : b.progress,
+        ),
+    ]),
     _ => const [],
   };
 
@@ -109,6 +130,18 @@ class CarLibrary {
                 if (r.status == 'complete') r.itemId,
             ].join(','),
           )
+          .distinct()
+          .skip(1),
+    planned =>
+      _queries
+          .shelf(PersonalShelf.planned, limit: _most)
+          .map((books) => [for (final b in books) b.id].join(','))
+          .distinct()
+          .skip(1),
+    recent =>
+      _queries
+          .recentlyAdded(_most)
+          .map((books) => [for (final b in books) b.id].join(','))
           .distinct()
           .skip(1),
     _ => const Stream.empty(),

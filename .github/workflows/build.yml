@@ -88,21 +88,45 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Build debug APK (with in-app GitHub updater enabled)
+      - name: Build Android APK (signed release if secrets set, else debug)
+        id: apk
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
         run: |
           SRC="https://github.com/${{ github.repository }}/releases/latest/download"
-          flutter build apk --debug \
-            --build-name="${{ steps.ver.outputs.name }}" \
-            --build-number="${{ steps.ver.outputs.build }}" \
-            --dart-define="APP_VERSION=${{ steps.ver.outputs.name }}" \
-            --dart-define="APP_BUILD=${{ steps.ver.outputs.build }}" \
-            --dart-define="UPDATE_SOURCE=$SRC"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PW" ] && [ -n "$KEYSTORE_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/upload-keystore.jks
+            cat > android/key.properties <<EOF
+          storeFile=../upload-keystore.jks
+          password=$KEYSTORE_PW
+          alias=$KEYSTORE_ALIAS
+          EOF
+            flutter build apk --release \
+              --build-name="${{ steps.ver.outputs.name }}" \
+              --build-number="${{ steps.ver.outputs.build }}" \
+              --dart-define="APP_VERSION=${{ steps.ver.outputs.name }}" \
+              --dart-define="APP_BUILD=${{ steps.ver.outputs.build }}" \
+              --dart-define="UPDATE_SOURCE=$SRC"
+            cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/audiobooks-android.apk
+            echo "file=audiobooks-android.apk" >> "$GITHUB_OUTPUT"
+          else
+            flutter build apk --debug \
+              --build-name="${{ steps.ver.outputs.name }}" \
+              --build-number="${{ steps.ver.outputs.build }}" \
+              --dart-define="APP_VERSION=${{ steps.ver.outputs.name }}" \
+              --dart-define="APP_BUILD=${{ steps.ver.outputs.build }}" \
+              --dart-define="UPDATE_SOURCE=$SRC"
+            cp build/app/outputs/flutter-apk/app-debug.apk build/app/outputs/flutter-apk/audiobooks-android-debug.apk
+            echo "file=audiobooks-android-debug.apk" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: audiobooks-android-debug
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: audiobooks-android-apk
+          path: build/app/outputs/flutter-apk/audiobooks-android*.apk
 
   publish-release:
     name: Publish GitHub Release
@@ -126,23 +150,26 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: audiobooks-android-debug
+          name: audiobooks-android-apk
           path: release-assets
 
-      - name: Rename APK and write latest.json
+      - name: Write latest.json
         run: |
-          mv release-assets/app-debug.apk release-assets/audiobooks-android-debug.apk
           APP_VER="${{ steps.ver.outputs.name }}" APP_BLD="${{ steps.ver.outputs.build }}" python3 - <<'EOF'
-          import hashlib, json, os
+          import glob, hashlib, json, os
           ver = os.environ['APP_VER']
           bld = int(os.environ['APP_BLD'])
+          apk_paths = sorted(glob.glob('release-assets/audiobooks-android*.apk'))
+          if not apk_paths:
+              raise SystemExit('No Android APK artifact found')
+          apk_name = os.path.basename(apk_paths[0])
           def entry(fname):
               p = os.path.join('release-assets', fname)
               h = hashlib.sha256(open(p, 'rb').read()).hexdigest()
               return {'version': ver, 'build': bld, 'file': fname, 'sha256': h, 'size': os.path.getsize(p)}
           meta = {
               'windows': entry('audiobooks-windows.zip'),
-              'android': entry('audiobooks-android-debug.apk'),
+              'android': entry(apk_name),
           }
           open('release-assets/latest.json', 'w').write(json.dumps(meta, indent=2))
           EOF
@@ -152,17 +179,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
-          NAME="${{ steps.ver.outputs.name }}"
           BUILD="${{ steps.ver.outputs.build }}"
+          APK=$(ls release-assets/audiobooks-android*.apk | head -n1)
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --repo "${{ github.repository }}" \
               --title "Audiobooks Player $TAG" \
-              --notes "Windows release ZIP (Explorer-compatible, self-update enabled) and Android debug APK (build $BUILD)."
+              --notes "Windows release ZIP (Explorer-compatible, self-update enabled) and Android APK (build $BUILD)."
           fi
           gh release upload "$TAG" \
             release-assets/audiobooks-windows.zip \
-            release-assets/audiobooks-android-debug.apk \
+            "$APK" \
             release-assets/latest.json \
             --repo "${{ github.repository }}" \
             --clobber

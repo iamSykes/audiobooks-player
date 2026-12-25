@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -87,6 +88,17 @@ class Session {
         signInExpired: () => signInExpired.value,
       );
       _notice = DownloadNotice(downloads);
+      _shakeSub = const EventChannel('audiobooks/shake')
+          .receiveBroadcastStream()
+          .listen(
+            (_) {
+              if (player.shakeToExtend && player.sleep != null) {
+                player.extendSleep(const Duration(minutes: 15));
+                unawaited(HapticFeedback.mediumImpact());
+              }
+            },
+            onError: (_) {},
+          );
     }
     live = LiveUpdates(
       client,
@@ -130,6 +142,7 @@ class Session {
   MediaControls? _media;
   final AndroidMedia? _android;
   DownloadNotice? _notice;
+  StreamSubscription<dynamic>? _shakeSub;
 
   /// True once there has been no connection for a few seconds, so a short gap
   /// does not make the screen flicker.
@@ -198,6 +211,7 @@ class Session {
   Future<void> dispose() async {
     _offlineSoon?.cancel();
     live.connected.removeListener(_connectionChanged);
+    await _shakeSub?.cancel();
     pictures.dispose();
     notesSync.dispose();
     _media?.dispose();
@@ -254,6 +268,18 @@ final initialStateProvider = Provider<({AppState state, Tokens? tokens})>(
 
 final themeProvider = NotifierProvider<ThemeSetting, String>(ThemeSetting.new);
 
+final savedAccountsProvider =
+    NotifierProvider<SavedAccountsNotifier, List<Account>>(
+      SavedAccountsNotifier.new,
+    );
+
+class SavedAccountsNotifier extends Notifier<List<Account>> {
+  @override
+  List<Account> build() => ref.read(initialStateProvider).state.savedAccounts;
+
+  void setAll(List<Account> accounts) => state = accounts;
+}
+
 class ThemeSetting extends Notifier<String> {
   @override
   String build() => ref.read(initialStateProvider).state.theme;
@@ -264,7 +290,11 @@ class ThemeSetting extends Notifier<String> {
         .read(servicesProvider)
         .state
         .save(
-          AppState(account: ref.read(sessionProvider)?.account, theme: value),
+          AppState(
+            account: ref.read(sessionProvider)?.account,
+            savedAccounts: ref.read(savedAccountsProvider),
+            theme: value,
+          ),
         );
   }
 }
@@ -316,13 +346,46 @@ class SessionController extends Notifier<Session?> {
       username: result.user['username'] as String,
       serverVersion: server.version,
     );
+    final saved = [
+      account,
+      for (final a in ref.read(savedAccountsProvider))
+        if (a.id != account.id) a,
+    ];
+    ref.read(savedAccountsProvider.notifier).setAll(saved);
     await services.tokens.write(account.id, result.tokens);
     await services.state.save(
-      AppState(account: account, theme: ref.read(themeProvider)),
+      AppState(
+        account: account,
+        savedAccounts: saved,
+        theme: ref.read(themeProvider),
+      ),
     );
     // Close first: the same account reopens the same database file.
     await _close();
     state = _open(account, result.tokens);
+  }
+
+  /// Switches to another saved server/account without signing out of it.
+  Future<void> switchAccount(Account account) async {
+    if (state?.account.id == account.id) return;
+    final services = ref.read(servicesProvider);
+    await state?.beforeExit();
+    final tokens = await services.tokens.read(account.id);
+    await services.state.save(
+      AppState(
+        account: account,
+        savedAccounts: ref.read(savedAccountsProvider),
+        theme: ref.read(themeProvider),
+      ),
+    );
+    await _close();
+    state = _open(account, tokens);
+  }
+
+  /// Opens the Connect screen to add another server while keeping saved logins.
+  Future<void> addServer() async {
+    await state?.beforeExit();
+    await _close();
   }
 
   /// Ends the session here and on the server. The cached library stays on
@@ -338,7 +401,14 @@ class SessionController extends Notifier<Session?> {
       onTimeout: () {},
     );
     await services.tokens.delete(session.account.id);
-    await services.state.save(AppState(theme: ref.read(themeProvider)));
+    final remaining = [
+      for (final a in ref.read(savedAccountsProvider))
+        if (a.id != session.account.id) a,
+    ];
+    ref.read(savedAccountsProvider.notifier).setAll(remaining);
+    await services.state.save(
+      AppState(savedAccounts: remaining, theme: ref.read(themeProvider)),
+    );
     await _close();
   }
 
