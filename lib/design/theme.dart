@@ -75,15 +75,65 @@ extension AppThemeContext on BuildContext {
   bool get isDesktop => _app.isDesktop;
 }
 
-ThemeData buildTheme(Brightness brightness, {TargetPlatform? platform}) {
+enum AccentPreset {
+  classic('Classic', null, null),
+  amber('Amber', Color(0xFFD97706), Color(0xFFF59E0B)),
+  teal('Teal', Color(0xFF0D9488), Color(0xFF2DD4BF)),
+  forest('Forest', Color(0xFF15803D), Color(0xFF4ADE80)),
+  rose('Rose', Color(0xFFBE123C), Color(0xFFFB7185));
+
+  const AccentPreset(this.label, this.light, this.dark);
+  final String label;
+  final Color? light;
+  final Color? dark;
+
+  static AccentPreset byNameOrClassic(String? name) =>
+      AccentPreset.values.firstWhere(
+        (p) => p.name == name,
+        orElse: () => AccentPreset.classic,
+      );
+}
+
+extension on AppColors {
+  AppColors withAccent(Color accent, bool dark) => AppColors(
+    canvas: canvas,
+    grouped: grouped,
+    surface: surface,
+    raised: raised,
+    sidebar: sidebar,
+    fill: fill,
+    fillStrong: fillStrong,
+    separator: separator,
+    controlBorder: controlBorder,
+    text: text,
+    textSecondary: textSecondary,
+    textTertiary: textTertiary,
+    accent: accent,
+    onAccent: dark ? const Color(0xFF0E1013) : Colors.white,
+    accentSoft: accent.withValues(alpha: dark ? 0.22 : 0.14),
+    onAccentSoft: dark ? accent : accent,
+    success: success,
+    warning: warning,
+    danger: danger,
+    onDanger: onDanger,
+  );
+}
+
+ThemeData buildTheme(
+  Brightness brightness, {
+  TargetPlatform? platform,
+  AccentPreset accent = AccentPreset.classic,
+}) {
   final desktop = (platform ?? defaultTargetPlatform) != TargetPlatform.android;
   final dark = brightness == Brightness.dark;
   // Phones use true black in dark mode; desktop uses dark grey.
-  final c = !dark
+  final base = !dark
       ? _lightColors
       : desktop
       ? _darkColors
       : _oledColors;
+  final override = dark ? accent.dark : accent.light;
+  final c = override == null ? base : base.withAccent(override, dark);
   final type = desktop ? _desktopType : _mobileType;
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(Corner.control),

@@ -46,10 +46,14 @@ class AppState {
     this.account,
     this.savedAccounts = const [],
     this.theme = 'system',
+    this.accent = 'classic',
+    this.dynamicAccent = false,
   });
   final Account? account;
   final List<Account> savedAccounts;
   final String theme;
+  final String accent;
+  final bool dynamicAccent;
 }
 
 class AppStateStore {
@@ -74,6 +78,8 @@ class AppStateStore {
         account: active,
         savedAccounts: saved,
         theme: j['theme'] as String? ?? 'system',
+        accent: j['accent'] as String? ?? 'classic',
+        dynamicAccent: j['dynamicAccent'] == true,
       );
     } on FileSystemException catch (_) {
       return const AppState();
@@ -97,6 +103,8 @@ class AppStateStore {
         'account': s.account?.toJson(),
         'savedAccounts': [for (final a in saved) a.toJson()],
         'theme': s.theme,
+        'accent': s.accent,
+        'dynamicAccent': s.dynamicAccent,
       }),
       flush: true,
     );

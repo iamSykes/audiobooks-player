@@ -281,3 +281,60 @@ class SearchField extends StatelessWidget {
     ),
   );
 }
+
+/// Lightweight pulsing skeleton placeholder with zero external dependencies.
+class ShimmerBox extends StatefulWidget {
+  const ShimmerBox({
+    this.width,
+    this.height,
+    this.radius = Corner.coverGrid,
+    super.key,
+  });
+
+  final double? width;
+  final double? height;
+  final double radius;
+
+  @override
+  State<ShimmerBox> createState() => _ShimmerBoxState();
+}
+
+class _ShimmerBoxState extends State<ShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    builder: (context, _) => Container(
+      width: widget.width,
+      height: widget.height,
+      decoration: BoxDecoration(
+        color: context.colors.fill.withValues(
+          alpha: 0.45 + 0.45 * _controller.value,
+        ),
+        borderRadius: BorderRadius.circular(widget.radius),
+      ),
+    ),
+  );
+}

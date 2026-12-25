@@ -45,29 +45,51 @@ class NowPlayingScreen extends ConsumerWidget {
           builder: (context, _) {
             final book = player.book;
             if (book == null) return const Scaffold();
-            return Theme(
-              // Always light text: the backdrop is dark on any cover.
-              data: buildTheme(Brightness.dark),
-              child: Builder(
-                builder: (context) => Scaffold(
-                  body: Backdrop(
-                    session: session,
-                    item: book.item,
-                    light: light,
-                    child: SafeArea(
-                      child: IconTheme.merge(
-                        data: const IconThemeData(color: Colors.white),
-                        child: DefaultTextStyle.merge(
-                          style: const TextStyle(color: Colors.white),
-                          child: SwipeToClose(
-                            child: _content(context, player, book, close),
+            final useDynamic = ref.watch(dynamicAccentProvider);
+            final baseDark = buildTheme(
+              Brightness.dark,
+              accent: ref.watch(accentProvider),
+            );
+            return FutureBuilder<CoverHues>(
+              future: useDynamic ? huesFor(session, book.item) : null,
+              builder: (context, snap) {
+                final hue = snap.data?.firstOrNull;
+                final dynamicColor = hue == null
+                    ? null
+                    : oklch(0.72, math.max(0.11, hue.$2 * 1.4), hue.$1);
+                final playerTheme = dynamicColor == null
+                    ? baseDark
+                    : baseDark.copyWith(
+                        colorScheme: baseDark.colorScheme.copyWith(
+                          primary: dynamicColor,
+                          secondary: dynamicColor,
+                        ),
+                      );
+                return Theme(
+                  // Always light text: the backdrop is dark on any cover.
+                  data: playerTheme,
+                  child: Builder(
+                    builder: (context) => Scaffold(
+                      body: Backdrop(
+                        session: session,
+                        item: book.item,
+                        light: light,
+                        child: SafeArea(
+                          child: IconTheme.merge(
+                            data: const IconThemeData(color: Colors.white),
+                            child: DefaultTextStyle.merge(
+                              style: const TextStyle(color: Colors.white),
+                              child: SwipeToClose(
+                                child: _content(context, player, book, close),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             );
           },
         ),
@@ -419,11 +441,63 @@ class _BigCover extends StatelessWidget {
     curve: Curves.easeOutBack,
     child: SizedBox.square(
       dimension: size,
-      child: Cover(
-        itemId: book.item.id,
-        version: book.item.updatedAt,
-        hasCover: book.item.hasCover,
-        radius: Corner.coverHero,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Cover(
+            itemId: book.item.id,
+            version: book.item.updatedAt,
+            hasCover: book.item.hasCover,
+            radius: Corner.coverHero,
+            heroTag: 'cover-${book.item.id}',
+          ),
+          if (player.sleep != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 12,
+              child: Center(
+                child: ValueListenableBuilder<double>(
+                  valueListenable: player.position,
+                  builder: (_, _, _) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Space.s3,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC0D1016),
+                      borderRadius: BorderRadius.circular(Corner.pill),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Symbols.bedtime_rounded,
+                          size: 14,
+                          fill: 1,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          formatClock(
+                            (player.sleepLeft ?? Duration.zero).inSeconds
+                                .toDouble(),
+                          ),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     ),
   );
@@ -1109,7 +1183,7 @@ class _Row extends StatelessWidget {
                 if (selected)
                   const Padding(
                     padding: EdgeInsets.only(right: Space.s2),
-                    child: Icon(Symbols.graphic_eq_rounded, size: 18),
+                    child: _NowPlayingBars(),
                   ),
                 Expanded(
                   child: Text(
@@ -1217,4 +1291,67 @@ class _BackdropState extends State<Backdrop> {
       ),
     );
   }
+}
+
+/// Subtle animated equalizer bars shown on the active chapter row.
+class _NowPlayingBars extends StatefulWidget {
+  const _NowPlayingBars();
+
+  @override
+  State<_NowPlayingBars> createState() => _NowPlayingBarsState();
+}
+
+class _NowPlayingBarsState extends State<_NowPlayingBars>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    builder: (_, _) {
+      final t = _controller.value;
+      final h1 = 6 + 10 * t;
+      final h2 = 14 - 8 * t;
+      final h3 = 8 + 8 * (1 - (t - 0.5).abs() * 2);
+      return SizedBox(
+        width: 16,
+        height: 16,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final h in [h1, h2, h3])
+              Container(
+                width: 3,
+                height: h,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }

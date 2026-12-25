@@ -30,11 +30,12 @@ class AudiobooksApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
+    final accent = ref.watch(accentProvider);
     return MaterialApp(
       title: 'Audiobooks',
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildTheme(Brightness.light, accent: accent),
+      darkTheme: buildTheme(Brightness.dark, accent: accent),
       themeMode: ThemeMode.values.byName(ref.watch(themeProvider)),
       builder: (context, child) => _SystemBars(
         child: updateFailed ? _UpdateFailed(child: child!) : child!,

@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../../playback/book_player.dart';
 import 'mini_player.dart';
 
 /// Opens the dedicated high-contrast in-app Car Mode.
@@ -169,98 +170,133 @@ class _CarModeScreenState extends ConsumerState<CarModeScreen> {
                         ),
                       ],
                     ),
-                    const Spacer(),
-                    Text(
-                      book.item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        height: 1.15,
+                    const SizedBox(height: Space.s3),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          final landscape = box.maxWidth > box.maxHeight * 1.1;
+                          final info = Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                book.item.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.15,
+                                ),
+                              ),
+                              const SizedBox(height: Space.s3),
+                              ValueListenableBuilder<double>(
+                                valueListenable: player.position,
+                                builder: (_, pos, _) {
+                                  final ch = book.chapters[player.chapter];
+                                  final left = math.max(0.0, ch.endS - pos);
+                                  return Column(
+                                    children: [
+                                      Text(
+                                        ch.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: Space.s2),
+                                      Text(
+                                        '${formatDurationLeft(left, player.speed)} in chapter'
+                                        ' · ${formatDurationLeft(book.duration - pos, player.speed)} in book',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white60,
+                                          fontSize: 16,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          );
+                          final transport = Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _CarSkipButton(
+                                seconds: -player.skipBackSeconds,
+                                onPressed: () => player.skip(
+                                  -player.skipBackSeconds.toDouble(),
+                                ),
+                              ),
+                              Pressable(
+                                label: player.playing ? 'Pause' : 'Play',
+                                radius: Corner.pill,
+                                color: Colors.white,
+                                onPressed: player.toggle,
+                                child: SizedBox.square(
+                                  dimension: landscape ? 104 : 118,
+                                  child: Icon(
+                                    player.playing
+                                        ? Symbols.pause_rounded
+                                        : Symbols.play_arrow_rounded,
+                                    fill: 1,
+                                    size: landscape ? 62 : 72,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                              ),
+                              _CarSkipButton(
+                                seconds: player.skipForwardSeconds,
+                                onPressed: () => player.skip(
+                                  player.skipForwardSeconds.toDouble(),
+                                ),
+                              ),
+                            ],
+                          );
+                          if (landscape) {
+                            return Row(
+                              children: [
+                                Expanded(child: info),
+                                const SizedBox(width: Space.s6),
+                                Expanded(child: transport),
+                              ],
+                            );
+                          }
+                          return Column(
+                            children: [
+                              const Spacer(),
+                              info,
+                              const Spacer(),
+                              transport,
+                              const Spacer(),
+                            ],
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(height: Space.s3),
-                    ValueListenableBuilder<double>(
-                      valueListenable: player.position,
-                      builder: (_, pos, _) {
-                        final ch = book.chapters[player.chapter];
-                        final left = math.max(0.0, ch.endS - pos);
-                        return Column(
-                          children: [
-                            Text(
-                              ch.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: Space.s2),
-                            Text(
-                              '${formatDurationLeft(left, player.speed)} in chapter'
-                              ' · ${formatDurationLeft(book.duration - pos, player.speed)} in book',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white60,
-                                fontSize: 16,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const Spacer(),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _CarSkipButton(
-                          seconds: -player.skipBackSeconds,
-                          onPressed: () =>
-                              player.skip(-player.skipBackSeconds.toDouble()),
-                        ),
-                        Pressable(
-                          label: player.playing ? 'Pause' : 'Play',
-                          radius: Corner.pill,
-                          color: Colors.white,
-                          onPressed: player.toggle,
-                          child: SizedBox.square(
-                            dimension: 118,
-                            child: Icon(
-                              player.playing
-                                  ? Symbols.pause_rounded
-                                  : Symbols.play_arrow_rounded,
-                              fill: 1,
-                              size: 72,
-                              color: Colors.black,
-                            ),
-                          ),
-                        ),
-                        _CarSkipButton(
-                          seconds: player.skipForwardSeconds,
-                          onPressed: () =>
-                              player.skip(player.skipForwardSeconds.toDouble()),
-                        ),
-                      ],
-                    ),
-                    const Spacer(),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    Wrap(
+                      alignment: WrapAlignment.spaceEvenly,
+                      spacing: Space.s2,
+                      runSpacing: Space.s2,
                       children: [
                         _CarActionButton(
                           icon: Symbols.skip_previous_rounded,
-                          label: 'Prev ch.',
+                          label: 'Prev',
                           onPressed: player.previousChapter,
                         ),
                         _CarActionButton(
                           icon: Symbols.bookmark_add_rounded,
-                          label: 'Bookmark',
+                          label: 'Mark',
                           onPressed: () async {
                             final messenger = ScaffoldMessenger.of(context);
                             final t = await player.addBookmark();
@@ -290,13 +326,58 @@ class _CarModeScreenState extends ConsumerState<CarModeScreen> {
                           },
                         ),
                         _CarActionButton(
+                          icon: Symbols.bedtime_rounded,
+                          label: player.sleep == null
+                              ? 'Sleep'
+                              : formatClock(
+                                  (player.sleepLeft ?? Duration.zero).inSeconds
+                                      .toDouble(),
+                                ),
+                          onPressed: () {
+                            final cur = player.sleep;
+                            if (cur == null) {
+                              player.setSleep(
+                                SleepTimer.after(
+                                  DateTime.now().add(
+                                    const Duration(minutes: 15),
+                                  ),
+                                ),
+                              );
+                            } else if (cur.endOfChapter == null) {
+                              player.setSleep(
+                                SleepTimer.chapter(player.chapter),
+                              );
+                            } else {
+                              player.setSleep(null);
+                            }
+                          },
+                        ),
+                        _CarActionButton(
                           icon: Symbols.skip_next_rounded,
-                          label: 'Next ch.',
+                          label: 'Next',
                           onPressed: player.nextChapter,
                         ),
                       ],
                     ),
                     const SizedBox(height: Space.s4),
+                    ValueListenableBuilder<double>(
+                      valueListenable: player.position,
+                      builder: (_, pos, _) {
+                        final ch = book.chapters[player.chapter];
+                        final len = math.max(0.1, ch.endS - ch.startS);
+                        final frac = ((pos - ch.startS) / len).clamp(0.0, 1.0);
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(Corner.pill),
+                          child: LinearProgressIndicator(
+                            value: frac,
+                            minHeight: 5,
+                            backgroundColor: Colors.white12,
+                            color: Colors.white,
+                            semanticsLabel: 'Chapter progress',
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),

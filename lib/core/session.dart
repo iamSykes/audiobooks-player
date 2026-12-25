@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../design/theme.dart';
 import '../downloads/download_manager.dart';
 import '../downloads/download_notice.dart';
 import '../features/library/library_queries.dart';
@@ -311,6 +312,59 @@ class ThemeSetting extends Notifier<String> {
             account: ref.read(sessionProvider)?.account,
             savedAccounts: ref.read(savedAccountsProvider),
             theme: value,
+            accent: ref.read(accentProvider).name,
+            dynamicAccent: ref.read(dynamicAccentProvider),
+          ),
+        );
+  }
+}
+
+final accentProvider = NotifierProvider<AccentSetting, AccentPreset>(
+  AccentSetting.new,
+);
+
+class AccentSetting extends Notifier<AccentPreset> {
+  @override
+  AccentPreset build() =>
+      AccentPreset.byNameOrClassic(ref.read(initialStateProvider).state.accent);
+
+  Future<void> set(AccentPreset value) async {
+    state = value;
+    await ref
+        .read(servicesProvider)
+        .state
+        .save(
+          AppState(
+            account: ref.read(sessionProvider)?.account,
+            savedAccounts: ref.read(savedAccountsProvider),
+            theme: ref.read(themeProvider),
+            accent: value.name,
+            dynamicAccent: ref.read(dynamicAccentProvider),
+          ),
+        );
+  }
+}
+
+final dynamicAccentProvider = NotifierProvider<DynamicAccentSetting, bool>(
+  DynamicAccentSetting.new,
+);
+
+class DynamicAccentSetting extends Notifier<bool> {
+  @override
+  bool build() => ref.read(initialStateProvider).state.dynamicAccent;
+
+  Future<void> set(bool value) async {
+    state = value;
+    await ref
+        .read(servicesProvider)
+        .state
+        .save(
+          AppState(
+            account: ref.read(sessionProvider)?.account,
+            savedAccounts: ref.read(savedAccountsProvider),
+            theme: ref.read(themeProvider),
+            accent: ref.read(accentProvider).name,
+            dynamicAccent: value,
           ),
         );
   }
@@ -375,6 +429,8 @@ class SessionController extends Notifier<Session?> {
         account: account,
         savedAccounts: saved,
         theme: ref.read(themeProvider),
+        accent: ref.read(accentProvider).name,
+        dynamicAccent: ref.read(dynamicAccentProvider),
       ),
     );
     // Close first: the same account reopens the same database file.
@@ -393,6 +449,8 @@ class SessionController extends Notifier<Session?> {
         account: account,
         savedAccounts: ref.read(savedAccountsProvider),
         theme: ref.read(themeProvider),
+        accent: ref.read(accentProvider).name,
+        dynamicAccent: ref.read(dynamicAccentProvider),
       ),
     );
     await _close();
@@ -424,7 +482,12 @@ class SessionController extends Notifier<Session?> {
     ];
     ref.read(savedAccountsProvider.notifier).setAll(remaining);
     await services.state.save(
-      AppState(savedAccounts: remaining, theme: ref.read(themeProvider)),
+      AppState(
+        savedAccounts: remaining,
+        theme: ref.read(themeProvider),
+        accent: ref.read(accentProvider).name,
+        dynamicAccent: ref.read(dynamicAccentProvider),
+      ),
     );
     await _close();
   }

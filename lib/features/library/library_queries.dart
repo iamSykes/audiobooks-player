@@ -90,6 +90,7 @@ class Book {
     required this.progress,
     required this.finished,
     required this.downloaded,
+    this.durationS = 0,
   });
 
   final String id;
@@ -99,6 +100,7 @@ class Book {
   final int version;
   final double progress;
   final bool finished, downloaded;
+  final double durationS;
 }
 
 /// Turns typed text into a safe full-text query where every word may be
@@ -309,6 +311,23 @@ class LibraryQueries {
     return found.isEmpty ? null : found.first.read<String>('id');
   }
 
+  /// Returns the index of the first book whose sort title starts at or after
+  /// [letter] in the current view (used by the A–Z edge scroller).
+  Future<int> indexOfLetter(
+    String libraryId,
+    LibraryView view,
+    String letter,
+  ) async {
+    final (from, args) = _select(libraryId, view);
+    final row = await db
+        .customSelect(
+          'SELECT COUNT(*) AS n $from AND UPPER(i.title_sort) < ?',
+          variables: [...args, Variable(letter.toUpperCase())],
+        )
+        .getSingle();
+    return row.read<int>('n');
+  }
+
   Stream<int> bookCount(String libraryId, LibraryView view) {
     final (from, args) = _select(libraryId, view);
     return live(
@@ -399,6 +418,7 @@ class LibraryQueries {
       progress: finished || duration <= 0
           ? 0
           : (r.read<double?>('position_s') ?? 0) / duration,
+      durationS: duration,
     );
   }
 

@@ -1,4 +1,8 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/session.dart';
@@ -7,6 +11,7 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart';
+import '../player/mini_player.dart' show playerProvider;
 import '../player/player_controls.dart';
 import '../profile/profile_queries.dart';
 
@@ -24,6 +29,18 @@ final _continueProvider = StreamProvider<List<ShelfBook>>(
       const Stream.empty(),
 );
 
+final _plannedHomeProvider = StreamProvider<List<ShelfBook>>(
+  (ref) =>
+      ref.watch(queriesProvider)?.shelf(PersonalShelf.planned, limit: 12) ??
+      const Stream.empty(),
+);
+
+final _completedHomeProvider = StreamProvider<List<ShelfBook>>(
+  (ref) =>
+      ref.watch(queriesProvider)?.shelf(PersonalShelf.completed, limit: 12) ??
+      const Stream.empty(),
+);
+
 /// Where someone was, and what is new.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -34,6 +51,8 @@ class HomeScreen extends ConsumerWidget {
     if (session == null) return const SizedBox.shrink();
     final started = ref.watch(_continueProvider);
     final recent = ref.watch(_recentProvider);
+    final planned = ref.watch(_plannedHomeProvider).value ?? const [];
+    final completed = ref.watch(_completedHomeProvider).value ?? const [];
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = EdgeInsets.symmetric(horizontal: compact ? Space.s5 : 28);
     final current = started.value ?? const [], added = recent.value ?? const [];
@@ -64,13 +83,24 @@ class HomeScreen extends ConsumerWidget {
             _heading(context, side, 'Currently listening'),
             SliverPadding(
               padding: side,
-              sliver: SliverToBoxAdapter(child: _cards(session, current)),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _HeroResumeCard(session, current.first),
+                    if (current.length > 1) ...[
+                      const SizedBox(height: Space.s4),
+                      _cards(session, current.sublist(1)),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ],
           if (added.isNotEmpty) ...[
             _heading(context, side, 'Recently added'),
             SliverPadding(
-              padding: side.copyWith(bottom: Space.s8),
+              padding: side.copyWith(bottom: Space.s4),
               sliver: BookGrid(
                 compact: compact,
                 count: added.length,
@@ -84,6 +114,19 @@ class HomeScreen extends ConsumerWidget {
             ),
           ] else if (current.isEmpty && started.hasValue && recent.hasValue)
             SliverFillRemaining(hasScrollBody: false, child: _empty(session)),
+          if (planned.isNotEmpty) ...[
+            _heading(context, side, 'Planned to listen'),
+            SliverToBoxAdapter(
+              child: _ShelfCarousel(books: planned, side: side),
+            ),
+          ],
+          if (completed.isNotEmpty) ...[
+            _heading(context, side, 'Recently finished'),
+            SliverToBoxAdapter(
+              child: _ShelfCarousel(books: completed, side: side),
+            ),
+          ],
+          const SliverPadding(padding: EdgeInsets.only(bottom: Space.s8)),
         ],
       ),
     );
@@ -227,4 +270,222 @@ class _ContinueCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Wide featured hero card for the most recently played audiobook.
+class _HeroResumeCard extends ConsumerWidget {
+  const _HeroResumeCard(this.session, this.book);
+  final Session session;
+  final ShelfBook book;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final player = ref.watch(playerProvider);
+    final percent = (book.progress * 100).round();
+    final speed = player?.book?.item.id == book.id ? player!.speed : 1.0;
+    final coverFuture = book.hasCover
+        ? session.covers.get(book.id, book.version)
+        : null;
+    final quiet = context.type.caption.copyWith(
+      color: Colors.white70,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return ValueListenableBuilder(
+      valueListenable: session.offline,
+      builder: (context, offline, child) =>
+          Opacity(opacity: offline && !book.downloaded ? 0.5 : 1, child: child),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(Corner.card + 2),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF161922),
+            borderRadius: BorderRadius.circular(Corner.card + 2),
+            border: Border.all(color: context.colors.separator),
+          ),
+          child: Stack(
+            children: [
+              if (coverFuture != null)
+                Positioned.fill(
+                  child: FutureBuilder<File?>(
+                    future: coverFuture,
+                    builder: (context, snap) {
+                      final file = snap.data;
+                      if (file == null) return const SizedBox.shrink();
+                      return Opacity(
+                        opacity: 0.28,
+                        child: Transform.scale(
+                          scale: 1.2,
+                          child: ImageFiltered(
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 24,
+                              sigmaY: 24,
+                            ),
+                            child: Image.file(
+                              file,
+                              fit: BoxFit.cover,
+                              excludeFromSemantics: true,
+                              gaplessPlayback: true,
+                              errorBuilder: (context, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              Pressable(
+                radius: Corner.card + 2,
+                color: Colors.transparent,
+                onPressed: () => openBook(context, book.id),
+                child: Padding(
+                  padding: const EdgeInsets.all(Space.s4),
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 108,
+                        child: Cover(
+                          itemId: book.id,
+                          version: book.version,
+                          hasCover: book.hasCover,
+                          radius: Corner.coverGrid,
+                          heroTag: 'cover-${book.id}',
+                        ),
+                      ),
+                      const SizedBox(width: Space.s5),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'CONTINUE LISTENING',
+                              style: context.type.caption.copyWith(
+                                color: Colors.white60,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.1,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              book.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.type.title2.copyWith(
+                                color: Colors.white,
+                              ),
+                            ),
+                            Text(
+                              book.author ?? 'Unknown author',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.type.subhead.copyWith(
+                                color: Colors.white70,
+                              ),
+                            ),
+                            const SizedBox(height: Space.s3),
+                            ThinProgress(book.progress),
+                            const SizedBox(height: Space.s1),
+                            Text(
+                              '$percent% · ${formatDurationLeft(book.left, speed)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: quiet,
+                            ),
+                            const SizedBox(height: Space.s3),
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  player?.open(book.id),
+                              icon: const Icon(
+                                Symbols.play_arrow_rounded,
+                                fill: 1,
+                                size: 20,
+                              ),
+                              label: const Text('Resume'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal scrolling shelf carousel for Planned / Recently finished books.
+class _ShelfCarousel extends StatelessWidget {
+  const _ShelfCarousel({required this.books, required this.side});
+  final List<ShelfBook> books;
+  final EdgeInsets side;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 214,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: side,
+      itemCount: books.length,
+      separatorBuilder: (_, _) => const SizedBox(width: Space.s4),
+      itemBuilder: (context, i) {
+        final b = books[i];
+        return SizedBox(
+          width: 136,
+          child: Pressable(
+            radius: Corner.coverGrid,
+            color: Colors.transparent,
+            onPressed: () => openBook(context, b.id),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Stack(
+                  children: [
+                    Cover(
+                      itemId: b.id,
+                      version: b.version,
+                      hasCover: b.hasCover,
+                    ),
+                    if (b.downloaded)
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: CircleAvatar(
+                          radius: 10,
+                          backgroundColor: context.colors.canvas,
+                          child: Icon(
+                            Symbols.download_done_rounded,
+                            size: 13,
+                            color: context.colors.accent,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.s2),
+                Text(
+                  b.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.type.subhead,
+                ),
+                Text(
+                  b.author ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.type.caption.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }

@@ -758,6 +758,17 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                 ],
               ),
             ),
+            const SizedBox(height: Space.s2),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(Corner.pill),
+              child: LinearProgressIndicator(
+                value: book.duration > 0 ? (pos / book.duration).clamp(0.0, 1.0) : 0,
+                minHeight: 2.5,
+                backgroundColor: const Color(0x26FFFFFF),
+                color: const Color(0xB3FFFFFF),
+                semanticsLabel: 'Whole book progress',
+              ),
+            ),
           ],
         );
       },

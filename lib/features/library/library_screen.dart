@@ -28,18 +28,39 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   late final _search = TextEditingController(
     text: ref.read(libraryViewProvider).search,
   );
-
+  final _scroll = ScrollController();
+  bool _listView = false;
   Timer? _typing;
 
   @override
   void dispose() {
     _typing?.cancel();
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   void _change(LibraryView Function(LibraryView) f) =>
       ref.read(libraryViewProvider.notifier).change(f);
+
+  Future<void> _jumpToLetter(
+    Session session,
+    String libraryId,
+    LibraryView view,
+    int total,
+    String letter,
+  ) async {
+    if (!_scroll.hasClients || total <= 0) return;
+    final idx = await session.queries.indexOfLetter(libraryId, view, letter);
+    if (!mounted || !_scroll.hasClients) return;
+    final fraction = (idx / total).clamp(0.0, 1.0);
+    final target = fraction * _scroll.position.maxScrollExtent;
+    await _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,45 +68,84 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (session == null) return const SizedBox.shrink();
     final view = ref.watch(libraryViewProvider);
     final count = ref.watch(bookCountProvider);
+    final current = ref.watch(currentLibraryProvider);
     final compact = MediaQuery.sizeOf(context).width < 600;
     final margin = compact ? Space.s5 : 28.0;
     final side = EdgeInsets.symmetric(horizontal: margin);
+    final total = count.value ?? 0;
+    final showRail =
+        current != null &&
+        view.sort == BookSort.title &&
+        view.search.isEmpty &&
+        total > 20;
 
-    return RefreshIndicator(
-      onRefresh: () => session.sync.syncAll(full: true),
-      child: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: side.copyWith(top: Space.s5),
-            sliver: SliverToBoxAdapter(child: _header(context, session, view)),
-          ),
-          SliverToBoxAdapter(child: _filters(view, side)),
-          ...switch (count) {
-            AsyncValue(:final value?) when value > 0 => [
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: () => session.sync.syncAll(full: true),
+          child: CustomScrollView(
+            controller: _scroll,
+            slivers: [
               SliverPadding(
-                padding: side.copyWith(bottom: Space.s8),
-                sliver: BookGrid(
-                  compact: compact,
-                  count: value,
-                  itemBuilder: (_, i) => _BookAt(i),
+                padding: side.copyWith(top: Space.s5),
+                sliver: SliverToBoxAdapter(
+                  child: _header(context, session, view),
                 ),
               ),
+              SliverToBoxAdapter(child: _filters(view, side)),
+              ...switch (count) {
+                AsyncValue(:final value?) when value > 0 => [
+                  SliverPadding(
+                    padding: side.copyWith(
+                      bottom: Space.s8,
+                      right: showRail ? margin + 18 : margin,
+                    ),
+                    sliver: _listView
+                        ? SliverList.separated(
+                            itemCount: value,
+                            separatorBuilder: (_, _) => Divider(
+                              height: 1,
+                              color: context.colors.separator,
+                            ),
+                            itemBuilder: (_, i) => _BookListAt(i),
+                          )
+                        : BookGrid(
+                            compact: compact,
+                            count: value,
+                            itemBuilder: (_, i) => _BookAt(i),
+                          ),
+                  ),
+                ],
+                AsyncValue(hasError: true) => [
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: EmptyState('Your library could not be opened.'),
+                  ),
+                ],
+                _ => [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _Empty(session: session, view: view),
+                  ),
+                ],
+              },
             ],
-            AsyncValue(hasError: true) => [
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: EmptyState('Your library could not be opened.'),
+          ),
+        ),
+        if (showRail)
+          Positioned(
+            right: 4,
+            top: 120,
+            bottom: 80,
+            child: Center(
+              child: _AlphabetRail(
+                onLetter: (l) => unawaited(
+                  _jumpToLetter(session, current.id, view, total, l),
+                ),
               ),
-            ],
-            _ => [
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _Empty(session: session, view: view),
-              ),
-            ],
-          },
-        ],
-      ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -107,6 +167,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
             OfflineLabel(session),
+            IconButton(
+              tooltip: _listView ? 'Grid view' : 'List view',
+              icon: Icon(
+                _listView
+                    ? Symbols.grid_view_rounded
+                    : Symbols.view_list_rounded,
+              ),
+              onPressed: () => setState(() => _listView = !_listView),
+            ),
             if (current != null)
               IconButton(
                 tooltip: 'Pick my next listen',
@@ -288,19 +357,157 @@ class _BookAt extends ConsumerWidget {
           .select((page) => page.value?.elementAtOrNull(index % size)),
     );
     if (book != null) return BookTile(book, key: ValueKey(book.id));
-    return Align(
+    return const Align(
       alignment: Alignment.topCenter,
       child: AspectRatio(
         aspectRatio: 1,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.colors.fill,
-            borderRadius: BorderRadius.circular(Corner.coverGrid),
+        child: ShimmerBox(radius: Corner.coverGrid),
+      ),
+    );
+  }
+}
+
+/// Compact list row for Library List view.
+class _BookListAt extends ConsumerWidget {
+  const _BookListAt(this.index);
+  final int index;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    const size = LibraryQueries.pageSize;
+    final book = ref.watch(
+      bookPageProvider(index ~/ size)
+          .select((page) => page.value?.elementAtOrNull(index % size)),
+    );
+    if (book == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: Space.s3),
+        child: Row(
+          children: [
+            ShimmerBox(width: 56, height: 56, radius: Corner.coverSmall),
+            SizedBox(width: Space.s3),
+            Expanded(child: ShimmerBox(height: 18, radius: 6)),
+          ],
+        ),
+      );
+    }
+    final remaining = book.durationS > 0
+        ? book.durationS * (1 - book.progress).clamp(0.0, 1.0)
+        : 0.0;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (d) =>
+          showBookContextMenu(context, ref, book, d.globalPosition),
+      onLongPressStart: (d) =>
+          showBookContextMenu(context, ref, book, d.globalPosition),
+      child: Pressable(
+        onPressed: () => openBook(context, book.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.s2),
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: 56,
+                child: Cover(
+                  itemId: book.id,
+                  version: book.version,
+                  hasCover: book.hasCover,
+                  radius: Corner.coverSmall,
+                ),
+              ),
+              const SizedBox(width: Space.s3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      book.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.type.headline,
+                    ),
+                    Text(
+                      [
+                        if (book.author != null) book.author!,
+                        if (book.finished)
+                          'Finished'
+                        else if (book.progress > 0 && remaining > 0)
+                          '${formatDuration(remaining)} left'
+                        else if (book.durationS > 0)
+                          formatDuration(book.durationS),
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.type.caption.copyWith(
+                        color: context.colors.textSecondary,
+                      ),
+                    ),
+                    if (book.progress > 0 && !book.finished) ...[
+                      const SizedBox(height: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 180),
+                        child: ThinProgress(book.progress),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (book.downloaded)
+                Padding(
+                  padding: const EdgeInsets.only(right: Space.s2),
+                  child: Icon(
+                    Symbols.download_done_rounded,
+                    size: 18,
+                    color: context.colors.accent,
+                  ),
+                ),
+              BookPlayButton(book.id, book.title, size: 36),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Compact A–Z edge jump rail for large libraries sorted by Title.
+class _AlphabetRail extends StatelessWidget {
+  const _AlphabetRail({required this.onLetter});
+  final ValueChanged<String> onLetter;
+
+  static const _letters = [
+    'A', 'C', 'E', 'G', 'I', 'K', 'M', 'O', 'Q', 'S', 'U', 'W', 'Z',
+  ];
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+    decoration: BoxDecoration(
+      color: context.colors.canvas.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(Corner.pill),
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final l in _letters)
+          GestureDetector(
+            onTap: () => onLetter(l),
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 3),
+              child: Text(
+                l,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: context.colors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 class BookTile extends ConsumerWidget {
@@ -407,6 +614,32 @@ class BookTile extends ConsumerWidget {
                         Symbols.check_rounded,
                         size: 16,
                         color: context.colors.canvas,
+                      ),
+                    ),
+                  )
+                else if (book.progress > 0 && book.durationS > 0 && !playable)
+                  Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC0D1016),
+                        borderRadius: BorderRadius.circular(Corner.pill),
+                      ),
+                      child: Text(
+                        formatDuration(
+                          book.durationS * (1 - book.progress).clamp(0.0, 1.0),
+                        ),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),

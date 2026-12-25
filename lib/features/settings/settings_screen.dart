@@ -85,6 +85,41 @@ class SettingsScreen extends ConsumerWidget {
                 ),
             ],
           ),
+          const SizedBox(height: Space.s4),
+          Text('Accent color', style: context.type.callout),
+          const SizedBox(height: Space.s2),
+          Wrap(
+            spacing: Space.s2,
+            runSpacing: Space.s2,
+            children: [
+              for (final preset in AccentPreset.values)
+                IntrinsicWidth(
+                  child: AppChip(
+                    label: preset.label,
+                    selected: ref.watch(accentProvider) == preset,
+                    onPressed: () =>
+                        ref.read(accentProvider.notifier).set(preset),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: Space.s2),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Dynamic cover accent in player',
+              style: context.type.callout,
+            ),
+            subtitle: Text(
+              'Tints Now Playing controls with the current book cover hue.',
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+            value: ref.watch(dynamicAccentProvider),
+            onChanged: (on) =>
+                ref.read(dynamicAccentProvider.notifier).set(on),
+          ),
         ]),
         _Group('Playback', [_PlaybackPrefs(session)]),
         _Group('Goals & Notes Backup', [_GoalsAndBackup(session)]),
