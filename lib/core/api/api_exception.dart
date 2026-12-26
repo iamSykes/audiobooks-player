@@ -35,7 +35,7 @@ class ApiException implements Exception {
     ApiError.forbidden => "Your account doesn't have access to this.",
     ApiError.notFound => 'The server no longer has this.',
     ApiError.rateLimited =>
-      'Too many failed attempts. Wait ten minutes and try again.',
+      'The server is rate-limiting requests. Wait a moment and try again.',
     ApiError.server => 'The server had a problem. Try again shortly.',
     ApiError.unexpected => "This doesn't look like an Audiobookshelf server.",
   };

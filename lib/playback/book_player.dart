@@ -670,7 +670,8 @@ class BookPlayer extends ChangeNotifier {
         permanent:
             e.error == ApiError.notFound ||
             e.error == ApiError.forbidden ||
-            e.error == ApiError.unauthorized,
+            e.error == ApiError.unauthorized ||
+            e.error == ApiError.rateLimited,
       );
     } on PlaybackException catch (e) {
       if (!transcode && !_local && !_triedTranscode && _playing && !_shutDown) {
