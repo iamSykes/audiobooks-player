@@ -42,7 +42,8 @@ class NowPlayingOrb extends ConsumerWidget {
       builder: (context, _) {
         final book = player.book;
         if (book == null) return const SizedBox.shrink();
-        final ringColor = player.playing
+        final playing = player.playing;
+        final ringColor = playing
             ? context.colors.accent
             : context.colors.textTertiary;
         return Semantics(
@@ -50,54 +51,94 @@ class NowPlayingOrb extends ConsumerWidget {
           label: 'Open player, ${book.item.title}',
           excludeSemantics: true,
           child: Tooltip(
-            message: 'Open player',
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              elevation: 6,
-              shadowColor: Colors.black54,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => unawaited(openNowPlaying(context)),
-                child: SizedBox.square(
-                  dimension: 52,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: context.colors.raised,
+            message: playing
+                ? 'Open player (hold to pause)'
+                : 'Open player (hold to play)',
+            child: GestureDetector(
+              onLongPress: () {
+                unawaited(HapticFeedback.mediumImpact());
+                unawaited(player.toggle());
+              },
+              child: Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                elevation: 6,
+                shadowColor: Colors.black54,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => unawaited(openNowPlaying(context)),
+                  child: SizedBox.square(
+                    dimension: 54,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: context.colors.raised,
+                            ),
                           ),
                         ),
-                      ),
-                      Positioned.fill(
-                        child: ValueListenableBuilder(
-                          valueListenable: player.position,
-                          builder: (context, position, _) =>
-                              CircularProgressIndicator(
-                                value: book.duration > 0
-                                    ? (position / book.duration).clamp(0.0, 1.0)
-                                    : 0,
-                                strokeWidth: 2.5,
-                                color: ringColor,
-                                backgroundColor: context.colors.separator,
+                        Positioned.fill(
+                          child: ValueListenableBuilder(
+                            valueListenable: player.position,
+                            builder: (context, position, _) =>
+                                CircularProgressIndicator(
+                                  value: book.duration > 0
+                                      ? (position / book.duration).clamp(
+                                          0.0,
+                                          1.0,
+                                        )
+                                      : 0,
+                                  strokeWidth: 2.5,
+                                  color: ringColor,
+                                  backgroundColor: context.colors.separator,
+                                ),
+                          ),
+                        ),
+                        ClipOval(
+                          child: SizedBox.square(
+                            dimension: 44,
+                            child: Cover(
+                              itemId: book.item.id,
+                              version: book.item.updatedAt,
+                              hasCover: book.item.hasCover,
+                              radius: 22,
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          right: -1,
+                          bottom: -1,
+                          child: Container(
+                            width: 19,
+                            height: 19,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: playing
+                                  ? context.colors.accent
+                                  : context.colors.raised,
+                              border: Border.all(
+                                color: context.colors.canvas,
+                                width: 1.5,
                               ),
-                        ),
-                      ),
-                      ClipOval(
-                        child: SizedBox.square(
-                          dimension: 42,
-                          child: Cover(
-                            itemId: book.item.id,
-                            version: book.item.updatedAt,
-                            hasCover: book.item.hasCover,
-                            radius: 21,
+                            ),
+                            child: Icon(
+                              playing
+                                  ? Symbols.pause_rounded
+                                  : Symbols.play_arrow_rounded,
+                              size: 12,
+                              fill: 1,
+                              color: playing
+                                  ? context.colors.onAccent
+                                  : context.colors.text,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

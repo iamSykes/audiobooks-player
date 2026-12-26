@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/update/update_source.dart';
@@ -68,12 +69,15 @@ class UpdateSection extends ConsumerWidget {
               onPressed: s.busy ? null : updater.check,
               child: const Text('Check for updates'),
             ),
-            TextButton(
+            IconButton(
+              tooltip: ref.watch(githubUpdateTokenProvider).value == null
+                  ? 'Update settings'
+                  : 'Update token',
               onPressed: () => _editToken(context, ref),
-              child: Text(
-                ref.watch(githubUpdateTokenProvider).value == null
-                    ? 'Private repo token'
-                    : 'Update token',
+              icon: Icon(
+                Symbols.key_rounded,
+                size: 18,
+                color: context.colors.textSecondary,
               ),
             ),
           ],

@@ -33,17 +33,53 @@ final downloadsProvider = StreamProvider<List<_Entry>>(
       const Stream.empty(),
 );
 
-class DownloadsScreen extends ConsumerWidget {
+enum _DownloadFilter { all, inProgress, notStarted, finished }
+
+final _downloadProgressMapProvider =
+    StreamProvider.autoDispose<Map<String, ProgressRow>>((ref) {
+      final db = ref.watch(sessionProvider)?.db;
+      if (db == null) return const Stream.empty();
+      return db
+          .select(db.progress)
+          .watch()
+          .map((rows) => {for (final r in rows) r.itemId: r});
+    });
+
+class DownloadsScreen extends ConsumerStatefulWidget {
   const DownloadsScreen({required this.onBrowse, super.key});
   final VoidCallback onBrowse;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DownloadsScreen> createState() => _DownloadsScreenState();
+}
+
+class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
+  _DownloadFilter _filter = _DownloadFilter.all;
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     if (session == null) return const SizedBox.shrink();
     final all = ref.watch(downloadsProvider).value ?? const [];
+    final progressMap =
+        ref.watch(_downloadProgressMapProvider).value ?? const {};
     final saved = all.where((d) => d.row.status == 'complete');
     final space = saved.fold(0, (sum, d) => sum + d.row.totalBytes);
+    final filtered = switch (_filter) {
+      _DownloadFilter.all => all,
+      _DownloadFilter.inProgress => all.where((d) {
+        final p = progressMap[d.row.itemId];
+        return p != null && !p.isFinished && p.positionS > 0;
+      }).toList(),
+      _DownloadFilter.notStarted => all.where((d) {
+        final p = progressMap[d.row.itemId];
+        return p == null || (!p.isFinished && p.positionS <= 0);
+      }).toList(),
+      _DownloadFilter.finished => all.where((d) {
+        final p = progressMap[d.row.itemId];
+        return p != null && p.isFinished;
+      }).toList(),
+    };
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -68,6 +104,31 @@ class DownloadsScreen extends ConsumerWidget {
                       color: context.colors.textSecondary,
                     ),
                   ),
+                if (all.isNotEmpty) ...[
+                  const SizedBox(height: Space.s3),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final (f, label) in const [
+                          (_DownloadFilter.all, 'All'),
+                          (_DownloadFilter.inProgress, 'In progress'),
+                          (_DownloadFilter.notStarted, 'Not started'),
+                          (_DownloadFilter.finished, 'Finished'),
+                        ]) ...[
+                          IntrinsicWidth(
+                            child: AppChip(
+                              label: label,
+                              selected: _filter == f,
+                              onPressed: () => setState(() => _filter = f),
+                            ),
+                          ),
+                          const SizedBox(width: Space.s2),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -78,16 +139,24 @@ class DownloadsScreen extends ConsumerWidget {
             child: EmptyState(
               'Books you download play without a connection.',
               action: 'Browse library',
-              onAction: onBrowse,
+              onAction: widget.onBrowse,
             ),
+          )
+        else if (filtered.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyState('No downloads match this filter.'),
           )
         else
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(Space.s3, 0, Space.s3, Space.s8),
             sliver: SliverList.builder(
-              itemCount: all.length,
-              itemBuilder: (context, i) =>
-                  _Tile(session, all[i], key: ValueKey(all[i].row.itemId)),
+              itemCount: filtered.length,
+              itemBuilder: (context, i) => _Tile(
+                session,
+                filtered[i],
+                key: ValueKey(filtered[i].row.itemId),
+              ),
             ),
           ),
       ],

@@ -9,6 +9,8 @@ import '../../core/db/database.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../player/mini_player.dart';
+import '../player/player_controls.dart';
+import 'cover.dart';
 import 'library_queries.dart';
 import 'library_screen.dart';
 
@@ -366,6 +368,12 @@ class SeriesSection extends ConsumerWidget {
     final finishedCount = books.where((b) => b.book.finished).length;
     // In a long series, begin with the book before this one.
     final here = books.indexWhere((b) => b.book.id == item.id);
+    final currentBook = here >= 0 ? books[here].book : null;
+    final upNext =
+        currentBook != null &&
+            (currentBook.finished || currentBook.progress >= 0.9)
+        ? books.skip(here + 1).where((b) => !b.book.finished).firstOrNull
+        : null;
     final from = books.length <= 10
         ? 0
         : math.max(0, math.min(here - 1, books.length - 10));
@@ -402,6 +410,10 @@ class SeriesSection extends ConsumerWidget {
                 ),
                 const SizedBox(height: Space.s1),
                 ThinProgress(finishedCount / books.length),
+                if (upNext != null) ...[
+                  const SizedBox(height: Space.s4),
+                  _UpNextSeriesCard(upNext),
+                ],
               ],
             ),
           ),
@@ -410,6 +422,75 @@ class SeriesSection extends ConsumerWidget {
       ],
     );
   }
+}
+
+class _UpNextSeriesCard extends StatelessWidget {
+  const _UpNextSeriesCard(this.next);
+  final RelatedBook next;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(Space.s3),
+    decoration: BoxDecoration(
+      color: context.colors.fill,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(
+        color: context.colors.accent.withValues(alpha: 0.35),
+      ),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Pressable(
+            radius: 12,
+            onPressed: () => openBook(context, next.book.id),
+            child: Row(
+              children: [
+                SizedBox.square(
+                  dimension: 52,
+                  child: Cover(
+                    itemId: next.book.id,
+                    version: next.book.version,
+                    hasCover: next.book.hasCover,
+                    radius: Corner.coverSmall,
+                  ),
+                ),
+                const SizedBox(width: Space.s3),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        next.caption.isEmpty
+                            ? 'UP NEXT IN SERIES'
+                            : 'UP NEXT · ${next.caption.toUpperCase()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.caption.copyWith(
+                          color: context.colors.accent,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        next.book.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.headline,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: Space.s2),
+        BookPlayButton(next.book.id, next.book.title, size: 38),
+      ],
+    ),
+  );
 }
 
 Widget _grid(

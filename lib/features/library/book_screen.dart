@@ -287,6 +287,9 @@ class _BookMoreMenu extends ConsumerWidget {
     final finished = progress?.isFinished ?? false;
     final started = !finished && (progress?.positionS ?? 0) > 0;
     final canHide = session != null && started && !(progress?.hidden ?? false);
+    final download = ref.watch(downloadProvider(item.id)).value;
+    final canDeleteDownload =
+        session != null && download != null && download.status == 'complete';
     return PopupMenuButton<VoidCallback>(
       tooltip: 'More options',
       color: context.colors.raised,
@@ -308,24 +311,6 @@ class _BookMoreMenu extends ConsumerWidget {
             ],
           ),
         ),
-        PopupMenuItem(
-          value: () => unawaited(
-            showAddToShelfSheet(
-              context,
-              ref,
-              itemId: item.id,
-              libraryId: item.libraryId,
-              title: item.title,
-            ),
-          ),
-          child: const Row(
-            children: [
-              Icon(Symbols.library_add_rounded, size: 20),
-              SizedBox(width: Space.s3),
-              Text('Add to shelf'),
-            ],
-          ),
-        ),
         if (canHide)
           PopupMenuItem(
             value: () => unawaited(
@@ -341,6 +326,24 @@ class _BookMoreMenu extends ConsumerWidget {
                 Icon(Symbols.visibility_off_rounded, size: 20),
                 SizedBox(width: Space.s3),
                 Text('Remove from Continue'),
+              ],
+            ),
+          ),
+        if (canDeleteDownload)
+          PopupMenuItem(
+            value: () => unawaited(confirmDelete(context, session, download)),
+            child: Row(
+              children: [
+                Icon(
+                  Symbols.delete_rounded,
+                  size: 20,
+                  color: context.colors.danger,
+                ),
+                const SizedBox(width: Space.s3),
+                Text(
+                  'Delete download',
+                  style: TextStyle(color: context.colors.danger),
+                ),
               ],
             ),
           ),

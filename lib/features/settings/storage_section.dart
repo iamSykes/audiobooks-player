@@ -99,9 +99,20 @@ class _StorageSectionState extends ConsumerState<StorageSection> {
     final deleteFinished = ref.watch(_deleteFinishedProvider).value ?? false;
     final deleteDays = ref.watch(_deleteDaysProvider).value ?? 0;
     final maxGb = ref.watch(_maxStorageProvider).value ?? 0;
+    final coversBytes = _covers ?? 0;
+    final totalUsed = space + coversBytes;
+    final limitBytes = maxGb > 0 ? maxGb * 1024 * 1024 * 1024 : 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (totalUsed > 0 || limitBytes > 0) ...[
+          _StorageBar(
+            downloadsBytes: space,
+            coversBytes: coversBytes,
+            limitBytes: limitBytes,
+          ),
+          const SizedBox(height: Space.s2),
+        ],
         _line('Downloads', all.isEmpty ? 'None' : formatBytes(space), quiet),
         _line(
           'Covers',
@@ -237,4 +248,67 @@ class _StorageSectionState extends ConsumerState<StorageSection> {
       ],
     ),
   );
+}
+
+class _StorageBar extends StatelessWidget {
+  const _StorageBar({
+    required this.downloadsBytes,
+    required this.coversBytes,
+    required this.limitBytes,
+  });
+
+  final int downloadsBytes;
+  final int coversBytes;
+  final int limitBytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final used = downloadsBytes + coversBytes;
+    final capacity = limitBytes > used ? limitBytes : (used > 0 ? used : 1);
+    final dlFrac = (downloadsBytes / capacity).clamp(0.0, 1.0);
+    final cvFrac = (coversBytes / capacity).clamp(0.0, 1.0 - dlFrac);
+    final emptyFrac = (1.0 - dlFrac - cvFrac).clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(Corner.pill),
+          child: SizedBox(
+            height: 8,
+            child: Row(
+              children: [
+                if (dlFrac > 0)
+                  Expanded(
+                    flex: (dlFrac * 1000).round().clamp(1, 1000),
+                    child: ColoredBox(color: context.colors.accent),
+                  ),
+                if (cvFrac > 0)
+                  Expanded(
+                    flex: (cvFrac * 1000).round().clamp(1, 1000),
+                    child: ColoredBox(
+                      color: context.colors.textSecondary.withValues(alpha: 0.6),
+                    ),
+                  ),
+                if (emptyFrac > 0)
+                  Expanded(
+                    flex: (emptyFrac * 1000).round().clamp(1, 1000),
+                    child: ColoredBox(color: context.colors.fillStrong),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: Space.s1),
+        Text(
+          limitBytes > 0
+              ? '${formatBytes(used)} of ${formatBytes(limitBytes)} used'
+              : '${formatBytes(used)} total used',
+          style: context.type.caption.copyWith(
+            color: context.colors.textSecondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
 }

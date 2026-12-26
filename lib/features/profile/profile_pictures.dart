@@ -93,8 +93,8 @@ class ProfilePictures extends ChangeNotifier {
   /// the server cannot be reached; the next time makes up for it.
   Future<void> sync() => _syncing = _syncing.then((_) => _sync());
 
-  /// Completes when no sync is running.
-  Future<void> get idle => _syncing;
+  /// Completes when no sync or file save is running.
+  Future<void> get idle => Future.wait([_syncing, _saving]).then((_) {});
 
   Future<void> _sync() async {
     if (_closed) return;
