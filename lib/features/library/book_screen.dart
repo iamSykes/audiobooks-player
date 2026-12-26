@@ -536,6 +536,9 @@ class _About extends ConsumerWidget {
                     builder: (context, _) {
                       final here = player.book?.item.id == item.id;
                       final playing = here && player.playing;
+                      final remote = player.remoteActivity.value;
+                      final remoteHere =
+                          !playing && remote != null && remote.itemId == item.id;
                       if (!here) {
                         return Column(
                           crossAxisAlignment: centered
@@ -544,14 +547,34 @@ class _About extends ConsumerWidget {
                           children: [
                             ThinProgress(percent),
                             const SizedBox(height: 6),
-                            Text(
-                              '${formatDuration(item.durationS - p!.positionS)} left',
-                              style: context.type.caption.copyWith(
-                                color: context.colors.textSecondary,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (remoteHere) ...[
+                                  Icon(
+                                    Symbols.graphic_eq_rounded,
+                                    size: 14,
+                                    color: context.colors.accent,
+                                  ),
+                                  const SizedBox(width: 4),
                                 ],
-                              ),
+                                Text(
+                                  remoteHere
+                                      ? 'Playing on another device · ${formatClock(remote.positionS)}'
+                                      : '${formatDuration(item.durationS - p!.positionS)} left',
+                                  style: context.type.caption.copyWith(
+                                    color: remoteHere
+                                        ? context.colors.accent
+                                        : context.colors.textSecondary,
+                                    fontWeight: remoteHere
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         );
@@ -872,6 +895,8 @@ class _Actions extends StatelessWidget {
       final here = player.book?.item.id == item.id;
       final playing = here && player.playing;
       final waiting = here && player.waiting;
+      final remote = player.remoteActivity.value;
+      final remoteHere = !playing && remote != null && remote.itemId == item.id;
       final finished = progress?.isFinished ?? false;
       final started = !finished && (progress?.positionS ?? 0) > 0;
       final queued = player.playNextQueue.contains(item.id);
@@ -883,7 +908,9 @@ class _Actions extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: Space.s6),
             shape: const StadiumBorder(),
           ),
-          onPressed: () => playing ? player.pause() : player.open(item.id),
+          onPressed: () => playing
+              ? player.pause()
+              : player.open(item.id, at: remoteHere ? remote.positionS : null),
           icon: waiting
               ? const SizedBox.square(
                   dimension: 18,
@@ -896,6 +923,8 @@ class _Actions extends StatelessWidget {
           label: Text(
             playing
                 ? 'Pause'
+                : remoteHere
+                ? 'Continue here'
                 : started
                 ? 'Resume'
                 : finished

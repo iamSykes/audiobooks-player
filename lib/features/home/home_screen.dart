@@ -91,7 +91,13 @@ class HomeScreen extends ConsumerWidget {
                 child: ListenableBuilder(
                   listenable: session.player,
                   builder: (context, _) {
-                    final activeId = session.player.book?.item.id;
+                    final localId = session.player.playing
+                        ? session.player.book?.item.id
+                        : null;
+                    final activeId =
+                        localId ??
+                        session.player.remoteActivity.value?.itemId ??
+                        session.player.book?.item.id;
                     final ordered = activeId == null
                         ? current
                         : [
@@ -395,6 +401,8 @@ class _HeroResumeCard extends ConsumerWidget {
       final here = player?.book?.item.id == book.id;
       final playing = here && (player?.playing ?? false);
       final waiting = here && (player?.waiting ?? false);
+      final remote = player?.remoteActivity.value;
+      final remoteHere = !playing && remote != null && remote.itemId == book.id;
       final speed = here ? player!.speed : 1.0;
       return ClipRRect(
         borderRadius: BorderRadius.circular(Corner.card + 2),
@@ -403,7 +411,7 @@ class _HeroResumeCard extends ConsumerWidget {
             color: const Color(0xFF161922),
             borderRadius: BorderRadius.circular(Corner.card + 2),
             border: Border.all(
-              color: playing
+              color: (playing || remoteHere)
                   ? context.colors.accent.withValues(alpha: 0.45)
                   : context.colors.separator,
             ),
@@ -467,7 +475,7 @@ class _HeroResumeCard extends ConsumerWidget {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (playing) ...[
+                                if (playing || remoteHere) ...[
                                   Icon(
                                     Symbols.graphic_eq_rounded,
                                     size: 14,
@@ -479,13 +487,15 @@ class _HeroResumeCard extends ConsumerWidget {
                                   child: Text(
                                     playing
                                         ? 'NOW PLAYING'
+                                        : remoteHere
+                                        ? 'PLAYING ON ANOTHER DEVICE'
                                         : here
                                         ? 'PAUSED'
                                         : 'CONTINUE LISTENING',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: context.type.caption.copyWith(
-                                      color: playing
+                                      color: (playing || remoteHere)
                                           ? context.colors.accent
                                           : Colors.white60,
                                       fontWeight: FontWeight.w700,
@@ -542,7 +552,9 @@ class _HeroResumeCard extends ConsumerWidget {
                               ThinProgress(book.progress),
                               const SizedBox(height: Space.s1),
                               Text(
-                                '${(book.progress * 100).round()}% · ${formatDurationLeft(book.left, speed)}',
+                                remoteHere
+                                    ? 'At ${formatClock(remote.positionS)} · ${formatDurationLeft(book.left, speed)}'
+                                    : '${(book.progress * 100).round()}% · ${formatDurationLeft(book.left, speed)}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: quiet,
@@ -552,7 +564,10 @@ class _HeroResumeCard extends ConsumerWidget {
                             FilledButton.icon(
                               onPressed: () => playing
                                   ? player?.pause()
-                                  : player?.open(book.id),
+                                  : player?.open(
+                                      book.id,
+                                      at: remoteHere ? remote.positionS : null,
+                                    ),
                               icon: waiting
                                   ? const SizedBox.square(
                                       dimension: 16,
@@ -567,7 +582,13 @@ class _HeroResumeCard extends ConsumerWidget {
                                       fill: 1,
                                       size: 20,
                                     ),
-                              label: Text(playing ? 'Pause' : 'Resume'),
+                              label: Text(
+                                playing
+                                    ? 'Pause'
+                                    : remoteHere
+                                    ? 'Play here'
+                                    : 'Resume',
+                              ),
                             ),
                           ],
                         ),

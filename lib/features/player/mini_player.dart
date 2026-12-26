@@ -7,11 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/db/database.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../../playback/book_player.dart';
 import '../library/cover.dart';
+import '../library/library_queries.dart';
 import 'cover_palette.dart';
 import 'now_playing_screen.dart';
 import 'player_controls.dart';
@@ -173,7 +175,25 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       listenable: player,
       builder: (context, _) {
         final book = player.book;
-        if (book == null) return const SizedBox.shrink();
+        if (book == null) {
+          return ValueListenableBuilder<RemoteActivity?>(
+            valueListenable: player.remoteActivity,
+            builder: (context, remote, _) {
+              if (remote == null) return const SizedBox.shrink();
+              return SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(Space.s4),
+                  child: _RemoteActivityBanner(
+                    session: session,
+                    player: player,
+                    remote: remote,
+                  ),
+                ),
+              );
+            },
+          );
+        }
         return FutureBuilder<CoverHues>(
           future: useDynamic ? huesFor(session, book.item) : null,
           builder: (context, snap) {
@@ -191,7 +211,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _PriorityBanner(player: player),
+                        _PriorityBanner(session: session, player: player),
                         _Raised(
                           accentGlow: useDynamic && hue != null ? tint : null,
                           child: _bar(
@@ -375,9 +395,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
 }
 
 /// Shows at most one banner above the miniplayer so cards never pile up.
-/// Priority: cross-device handoff > next in series/queue > other device notice.
+/// Priority: cross-device handoff > next in series/queue > remote playing > notice.
 class _PriorityBanner extends StatelessWidget {
-  const _PriorityBanner({required this.player});
+  const _PriorityBanner({required this.session, required this.player});
+  final Session session;
   final BookPlayer player;
 
   @override
@@ -394,32 +415,144 @@ class _PriorityBanner extends StatelessWidget {
         if (finishedId != null) {
           return _NextInSeriesBanner(player: player);
         }
-        return ValueListenableBuilder<String?>(
-          valueListenable: player.otherDeviceActive,
-          builder: (context, notice, _) => notice == null
-              ? const SizedBox.shrink()
-              : Padding(
-                  padding: const EdgeInsets.only(bottom: Space.s2),
-                  child: _Raised(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: Space.s4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(notice, style: context.type.callout),
+        return ValueListenableBuilder<RemoteActivity?>(
+          valueListenable: player.remoteActivity,
+          builder: (context, remote, _) {
+            if (remote != null) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: Space.s2),
+                child: _RemoteActivityBanner(
+                  session: session,
+                  player: player,
+                  remote: remote,
+                ),
+              );
+            }
+            return ValueListenableBuilder<String?>(
+              valueListenable: player.otherDeviceActive,
+              builder: (context, notice, _) => notice == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: Space.s2),
+                      child: _Raised(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: Space.s4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  notice,
+                                  style: context.type.callout,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Dismiss',
+                                onPressed: player.dismissOtherDeviceActive,
+                                icon: const Icon(
+                                  Symbols.close_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: 'Dismiss',
-                            onPressed: player.dismissOtherDeviceActive,
-                            icon: const Icon(Symbols.close_rounded, size: 20),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
+            );
+          },
         );
       },
+    );
+  }
+}
+
+final _remoteItemProvider = StreamProvider.autoDispose.family<ItemRow?, String>(
+  (ref, id) => ref.watch(queriesProvider)?.item(id) ?? const Stream.empty(),
+);
+
+class _RemoteActivityBanner extends ConsumerWidget {
+  const _RemoteActivityBanner({
+    required this.session,
+    required this.player,
+    required this.remote,
+  });
+
+  final Session session;
+  final BookPlayer player;
+  final RemoteActivity remote;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final item = ref.watch(_remoteItemProvider(remote.itemId)).value;
+    final title = item?.title ?? 'Audiobook';
+    return _Raised(
+      accentGlow: context.colors.accent,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Space.s3,
+          vertical: Space.s2,
+        ),
+        child: Row(
+          children: [
+            if (item != null) ...[
+              SizedBox.square(
+                dimension: 38,
+                child: Cover(
+                  itemId: item.id,
+                  version: item.updatedAt,
+                  hasCover: item.hasCover,
+                  radius: Corner.coverSmall,
+                ),
+              ),
+              const SizedBox(width: Space.s3),
+            ] else ...[
+              Icon(
+                Symbols.graphic_eq_rounded,
+                size: 20,
+                color: context.colors.accent,
+              ),
+              const SizedBox(width: Space.s3),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'PLAYING ON ANOTHER DEVICE',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.caption.copyWith(
+                      color: context.colors.accent,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  Text(
+                    '$title · ${formatClock(remote.positionS)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.callout.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.s2),
+            FilledButton.tonal(
+              onPressed: () =>
+                  unawaited(player.open(remote.itemId, at: remote.positionS)),
+              child: const Text('Play here'),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              onPressed: player.dismissRemoteActivity,
+              icon: const Icon(Symbols.close_rounded, size: 20),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

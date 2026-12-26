@@ -1162,4 +1162,26 @@ void main() {
     expect(find.text('Pause'), findsOneWidget);
     expect(find.textContaining('Playing ·'), findsOneWidget);
   }, platform: TargetPlatform.android);
+
+  appTest('desktop shows live remote playback from another device', (
+    tester,
+  ) async {
+    server.audio['dune'] = [(File('one.mp3'), 75600)];
+    server.progressOf('dune')!['lastUpdate'] = 2000;
+    await open(tester, const Size(1280, 800));
+    await signIn(tester, stayHome: true);
+    final player = container(tester).read(sessionProvider)!.player;
+    // Simulate a live progress update arriving from the user's phone while desktop is idle.
+    player.noteRemotePlayback('dune', remotePosition: 21300);
+    await settle(tester, until: find.text('PLAYING ON ANOTHER DEVICE'));
+    expect(find.text('Play here'), findsWidgets);
+    // Opening Dune shows the live remote status and Continue here button.
+    await tester.tap(find.text('Dune').first);
+    await settle(tester, until: find.text('Continue here'));
+    expect(find.textContaining('Playing on another device ·'), findsOneWidget);
+    // Dismissing clears the remote banner cleanly.
+    player.dismissRemoteActivity();
+    await settle(tester);
+    expect(find.text('PLAYING ON ANOTHER DEVICE'), findsNothing);
+  }, platform: TargetPlatform.windows);
 }

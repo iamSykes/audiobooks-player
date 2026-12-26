@@ -24,6 +24,19 @@ enum MediaButtonMode {
 }
 
 @immutable
+class RemoteActivity {
+  const RemoteActivity({
+    required this.itemId,
+    required this.positionS,
+    required this.updatedAt,
+  });
+
+  final String itemId;
+  final double positionS;
+  final DateTime updatedAt;
+}
+
+@immutable
 class ListeningEvent {
   const ListeningEvent({
     required this.atMs,
@@ -158,6 +171,12 @@ class BookPlayer extends ChangeNotifier {
   /// Set when another device actively updates progress for the currently
   /// playing book so the UI can warn the listener.
   final otherDeviceActive = ValueNotifier<String?>(null);
+
+  /// Set when a live progress update arrives from another device while this
+  /// device is not actively playing that book (e.g. listening on phone while
+  /// browsing on desktop). Auto-expires after 90 seconds of silence.
+  final remoteActivity = ValueNotifier<RemoteActivity?>(null);
+  Timer? _remoteTimer;
 
   /// Set when a book finishes naturally so the UI can offer the next book in
   /// its series (or queued next book).
@@ -526,6 +545,8 @@ class BookPlayer extends ChangeNotifier {
     _error = null;
     _attempt = 0;
     _brokeAt = null;
+    _remoteTimer?.cancel();
+    remoteActivity.value = null;
     recordInteraction();
     _recordLog(position.value < 5 ? 'Started' : 'Resumed');
     // Ran out during a pause.
@@ -980,13 +1001,47 @@ class BookPlayer extends ChangeNotifier {
 
   /// Called when a live progress event arrives from another device.
   void noteRemotePlayback(String itemId, {double? remotePosition}) {
-    if (_book?.item.id != itemId || !_playing) return;
-    if (remotePosition != null && (remotePosition - position.value).abs() < 8) {
+    final sameBook = _book?.item.id == itemId;
+    if (sameBook && _playing) {
+      if (remotePosition != null &&
+          (remotePosition - position.value).abs() < 8) {
+        return;
+      }
+      otherDeviceActive.value = remotePosition == null
+          ? 'This book is also being played on another device.'
+          : 'Another device updated this book to ${formatClock(remotePosition)}.';
+      notifyListeners();
       return;
     }
-    otherDeviceActive.value = remotePosition == null
-        ? 'This book is also being played on another device.'
-        : 'Another device updated this book to ${formatClock(remotePosition)}.';
+    // Ignore immediate echoes of our own recent pause/save.
+    if (sameBook &&
+        _pausedAt != null &&
+        DateTime.now().difference(_pausedAt!) < const Duration(seconds: 6) &&
+        (remotePosition == null ||
+            (remotePosition - position.value).abs() < 8)) {
+      return;
+    }
+    if (remotePosition != null) {
+      remoteActivity.value = RemoteActivity(
+        itemId: itemId,
+        positionS: remotePosition,
+        updatedAt: DateTime.now(),
+      );
+      _remoteTimer?.cancel();
+      _remoteTimer = Timer(const Duration(seconds: 90), () {
+        if (!_shutDown) {
+          remoteActivity.value = null;
+          notifyListeners();
+        }
+      });
+      notifyListeners();
+    }
+  }
+
+  void dismissRemoteActivity() {
+    _remoteTimer?.cancel();
+    if (remoteActivity.value == null) return;
+    remoteActivity.value = null;
     notifyListeners();
   }
 
@@ -1300,11 +1355,13 @@ class BookPlayer extends ChangeNotifier {
     _turn++;
     _stopTicking();
     _undoTimer?.cancel();
+    _remoteTimer?.cancel();
     await _progressRows?.cancel();
     await _conflicts?.cancel();
     await _engineEvents?.cancel();
     await _engine?.dispose();
     otherDeviceActive.dispose();
+    remoteActivity.dispose();
     justFinishedId.dispose();
   }
 }
