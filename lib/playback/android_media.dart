@@ -42,16 +42,6 @@ class AndroidMedia extends BaseAudioHandler {
   }
 
   static const _idleAfter = Duration(minutes: 30);
-  static final _back = MediaControl.custom(
-    androidIcon: 'drawable/ic_skip_back',
-    label: 'Back 15 seconds',
-    name: 'back',
-  );
-  static final _ahead = MediaControl.custom(
-    androidIcon: 'drawable/ic_skip_ahead',
-    label: 'Ahead 30 seconds',
-    name: 'ahead',
-  );
 
   /// What the speed button goes through. Each has an icon of its own.
   static const _speeds = [1.0, 1.25, 1.5, 1.75, 2.0];
@@ -275,9 +265,8 @@ class AndroidMedia extends BaseAudioHandler {
     }
     switch (parentMediaId) {
       case AudioService.browsableRootId:
-        // Show the active listening list directly without a redundant tab bar.
         await player.restored;
-        return car.books(CarLibrary.listening);
+        return CarLibrary.tabs;
       case AudioService.recentRootId:
         // Android offers this one after a restart.
         await player.restored;
@@ -295,10 +284,7 @@ class AndroidMedia extends BaseAudioHandler {
       });
 
   void _follow(String list) {
-    final target = list == AudioService.browsableRootId
-        ? CarLibrary.listening
-        : list;
-    final changes = _car?.changes(target);
+    final changes = _car?.changes(list);
     if (changes == null) return;
     _listChanges.add(changes.listen((_) => _lists[list]?.add(const {})));
   }
@@ -436,20 +422,17 @@ class AndroidMedia extends BaseAudioHandler {
     playbackState.add(
       PlaybackState(
         controls: [
-          _back,
+          MediaControl.rewind,
           player.playing ? MediaControl.pause : MediaControl.play,
-          _ahead,
+          MediaControl.fastForward,
           if (sleepActive) _sleepExtendButton else _speedButton(player.speed),
         ],
         androidCompactActionIndices: const [0, 1, 2],
         systemActions: const {
           MediaAction.seek,
           MediaAction.setSpeed,
-          MediaAction.play,
-          MediaAction.pause,
-          MediaAction.playPause,
-          MediaAction.playFromMediaId,
-          MediaAction.playFromSearch,
+          MediaAction.rewind,
+          MediaAction.fastForward,
         },
         processingState: player.waiting
             ? AudioProcessingState.buffering

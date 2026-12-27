@@ -8,12 +8,17 @@ import 'package:path/path.dart' as p;
 import '../downloads/download_manager.dart';
 import '../features/library/library_queries.dart';
 import '../features/profile/profile_queries.dart';
+import '../features/recommended/recommender.dart';
+import '../features/trending/audible_charts.dart';
+import '../sync/progress_store.dart';
 
 /// The books a car can show and find. The car draws them itself.
 class CarLibrary {
-  CarLibrary(this._queries, this._cover);
+  CarLibrary(this._queries, this._cover, {this._charts, this._progress});
 
   static const listening = 'listening',
+      recommended = 'recommended',
+      trending = 'trending',
       downloaded = 'downloaded',
       planned = 'planned',
       recent = 'recent';
@@ -36,7 +41,9 @@ class CarLibrary {
   };
 
   static final tabs = [
-    _tab(listening, 'Currently listening', 'ic_playing', _asList),
+    _tab(listening, 'Listening', 'ic_playing', _asList),
+    _tab(recommended, 'Recommended', 'ic_recommended', _asList),
+    _tab(trending, 'Trending', 'ic_trending', _asList),
   ];
 
   static MediaItem _tab(String id, String title, String icon, int style) =>
@@ -50,6 +57,8 @@ class CarLibrary {
 
   final LibraryQueries _queries;
   final Future<File?> Function(String itemId, int version) _cover;
+  final AudibleCharts? _charts;
+  final ProgressStore? _progress;
 
   Future<List<MediaItem>> books(String tab) async => switch (tab) {
     listening => _items([
@@ -57,6 +66,8 @@ class CarLibrary {
           in await _queries.shelf(PersonalShelf.current, limit: _most).first)
         (b.id, b.title, b.author, b.hasCover, b.version, b.progress),
     ]),
+    recommended => _recommended(),
+    trending => _trending(),
     downloaded => _items(await _downloaded()),
     planned => _items([
       for (final b
@@ -76,6 +87,75 @@ class CarLibrary {
     ]),
     _ => const [],
   };
+
+  Future<List<MediaItem>> _recommended() async {
+    final recs = await _queries
+        .recommendations(() => DateTime.now().millisecondsSinceEpoch)
+        .first;
+    final seen = <String>{};
+    final entries = <_Entry>[];
+    for (final group in recs.groups) {
+      for (final b in group.books) {
+        if (!seen.add(b.id)) continue;
+        entries.add((
+          b.id,
+          b.title,
+          b.author,
+          b.hasCover,
+          b.version,
+          b.finished ? 1.0 : b.progress,
+        ));
+        if (entries.length >= _most) break;
+      }
+      if (entries.length >= _most) break;
+    }
+    return _items(entries);
+  }
+
+  Future<List<MediaItem>> _trending() async {
+    final charts = _charts;
+    final progress = _progress;
+    if (charts == null || progress == null) return const [];
+    try {
+      final chart = await charts.get(progress, AudibleList.mostListened);
+      final matches = await _queries.inLibrary(chart.books);
+      final ids = matches.values.toSet().toList();
+      if (ids.isEmpty) return const [];
+      final marks = List.filled(ids.length, '?').join(', ');
+      final rows = await _queries.db
+          .customSelect(
+            '${LibraryQueries.bookColumns} '
+            'FROM item i LEFT JOIN progress p ON p.item_id = i.id '
+            'WHERE i.id IN ($marks) AND i.removed_at IS NULL '
+            'AND i.num_tracks > 0',
+            variables: [for (final id in ids) Variable(id)],
+          )
+          .get();
+      final byId = {
+        for (final r in rows) _queries.bookFrom(r).id: _queries.bookFrom(r),
+      };
+      final entries = <_Entry>[];
+      final seen = <String>{};
+      for (final cb in chart.books) {
+        final id = matches[cb.asin];
+        if (id == null || !seen.add(id)) continue;
+        final b = byId[id];
+        if (b == null) continue;
+        entries.add((
+          b.id,
+          b.title,
+          b.author,
+          b.hasCover,
+          b.version,
+          b.finished ? 1.0 : b.progress,
+        ));
+        if (entries.length >= _most) break;
+      }
+      return await _items(entries);
+    } catch (_) {
+      return const [];
+    }
+  }
 
   /// From what was saved with the files, so books no longer on the server are
   /// there too.

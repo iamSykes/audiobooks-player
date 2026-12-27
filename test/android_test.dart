@@ -179,13 +179,18 @@ void main() {
     await library.syncAll();
   }
 
-  test('the car lists currently listening books directly at root', () async {
+  test('the car lists listening, recommended, and trending tabs', () async {
     await moreBooks();
-    expect(await media.getChildren(AudioService.browsableRootId), isEmpty);
+    final tabs = await media.getChildren(AudioService.browsableRootId);
+    expect(tabs.map((t) => (t.title, t.playable)), [
+      ('Listening', false),
+      ('Recommended', false),
+      ('Trending', false),
+    ]);
     expect(await media.getChildren(CarLibrary.listening), isEmpty);
     final told = <Object>[];
     final sub = media
-        .subscribeToChildren(AudioService.browsableRootId)
+        .subscribeToChildren(CarLibrary.listening)
         .listen(told.add);
     addTearDown(sub.cancel);
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -193,7 +198,7 @@ void main() {
     await player.open('long');
     await player.seek(1500);
     await _until(() => told.isNotEmpty);
-    final book = (await media.getChildren(AudioService.browsableRootId)).single;
+    final book = (await media.getChildren(CarLibrary.listening)).single;
     expect((book.id, book.title, book.playable), ('long', 'Long', true));
     expect('${book.artUri}', startsWith('content://dev.audiobooks.audiobooks'));
     expect('${book.artUri}', matches(r'/account/covers/long/\d+\.img$'));
@@ -201,7 +206,6 @@ void main() {
       book.extras!['androidx.media.MediaItem.Extras.COMPLETION_PERCENTAGE'],
       0.5,
     );
-    expect(CarLibrary.tabs.map((t) => t.id), [CarLibrary.listening]);
   });
 
   test('the car plays what is chosen or asked for', () async {

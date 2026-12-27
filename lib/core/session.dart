@@ -12,6 +12,7 @@ import '../downloads/download_notice.dart';
 import '../features/library/library_queries.dart';
 import '../features/profile/notes_sync.dart';
 import '../features/profile/profile_pictures.dart';
+import '../features/trending/audible_charts.dart';
 import '../sync/library_store.dart';
 import '../sync/library_sync.dart';
 import '../playback/android_media.dart';
@@ -85,7 +86,12 @@ class Session {
       android.attach(
         player,
         (item) => covers.get(item.id, item.updatedAt),
-        car: CarLibrary(queries, covers.get),
+        car: CarLibrary(
+          queries,
+          covers.get,
+          charts: AudibleCharts(),
+          progress: ProgressStore(db),
+        ),
         signInExpired: () => signInExpired.value,
       );
       _notice = DownloadNotice(downloads);
