@@ -27,7 +27,7 @@ class CarLibrary {
   static const _coverWait = Duration(milliseconds: 1500);
 
   static const _style = 'android.media.browse.CONTENT_STYLE_PLAYABLE_HINT';
-  static const _asList = 1, _asGrid = 2;
+  static const _asList = 1;
 
   static const rootExtras = {
     'android.media.browse.CONTENT_STYLE_SUPPORTED': true,
@@ -37,9 +37,6 @@ class CarLibrary {
 
   static final tabs = [
     _tab(listening, 'Currently listening', 'ic_playing', _asList),
-    _tab(downloaded, 'Downloaded', 'ic_downloaded', _asGrid),
-    _tab(planned, 'Planned to listen', 'ic_planned', _asList),
-    _tab(recent, 'Recently added', 'ic_recent', _asGrid),
   ];
 
   static MediaItem _tab(String id, String title, String icon, int style) =>
@@ -213,16 +210,30 @@ class CarLibrary {
   Future<List<MediaItem>> _items(List<_Entry> books) =>
       Future.wait([for (final b in books) _item(b)]);
 
+  static String? _shortAuthor(String? author) {
+    if (author == null) return null;
+    final trimmed = author.trim();
+    if (trimmed.isEmpty) return null;
+    final first = trimmed.split(',').first.trim();
+    return first.isEmpty ? trimmed : first;
+  }
+
   Future<MediaItem> _item(_Entry book) async {
     final (id, title, author, hasCover, version, progress) = book;
     final cover = hasCover
         ? await Future<File?>(() => _cover(id, version))
               .timeout(_coverWait, onTimeout: () => null)
         : null;
+    final pct = (progress.clamp(0, 1) * 100).round();
+    final shortAuthor = _shortAuthor(author);
+    final subtitle = [
+      ?shortAuthor,
+      if (pct > 0 && pct < 100) '$pct%',
+    ].join(' · ');
     return MediaItem(
       id: id,
       title: title,
-      artist: author,
+      artist: subtitle.isEmpty ? null : subtitle,
       artUri: cover == null ? null : coverUri(cover),
       extras: {
         // Not started, started, finished.
@@ -242,6 +253,7 @@ class CarLibrary {
   /// through CoverProvider.kt: account/covers/book/version.img
   static Uri coverUri(File file) {
     final parts = p.split(file.absolute.path);
+    if (parts.length < 4) return file.absolute.uri;
     return Uri(
       scheme: 'content',
       host: '$_package.covers',

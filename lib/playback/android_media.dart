@@ -275,9 +275,9 @@ class AndroidMedia extends BaseAudioHandler {
     }
     switch (parentMediaId) {
       case AudioService.browsableRootId:
-        // So that Play has something to play.
+        // Show the active listening list directly without a redundant tab bar.
         await player.restored;
-        return CarLibrary.tabs;
+        return car.books(CarLibrary.listening);
       case AudioService.recentRootId:
         // Android offers this one after a restart.
         await player.restored;
@@ -295,7 +295,10 @@ class AndroidMedia extends BaseAudioHandler {
       });
 
   void _follow(String list) {
-    final changes = _car?.changes(list);
+    final target = list == AudioService.browsableRootId
+        ? CarLibrary.listening
+        : list;
+    final changes = _car?.changes(target);
     if (changes == null) return;
     _listChanges.add(changes.listen((_) => _lists[list]?.add(const {})));
   }
@@ -418,6 +421,13 @@ class AndroidMedia extends BaseAudioHandler {
           ].join(' · '),
           duration: _duration(chapter.endS - chapter.startS),
           artUri: _coverUri,
+          playable: true,
+          extras: {
+            'android.media.extra.PLAYBACK_STATUS': 1,
+            if (book.duration > 0)
+              'androidx.media.MediaItem.Extras.COMPLETION_PERCENTAGE':
+                  (player.position.value / book.duration).clamp(0, 1).toDouble(),
+          },
         ),
       );
     }
@@ -432,7 +442,15 @@ class AndroidMedia extends BaseAudioHandler {
           if (sleepActive) _sleepExtendButton else _speedButton(player.speed),
         ],
         androidCompactActionIndices: const [0, 1, 2],
-        systemActions: const {MediaAction.seek, MediaAction.setSpeed},
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.setSpeed,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.playFromMediaId,
+          MediaAction.playFromSearch,
+        },
         processingState: player.waiting
             ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
@@ -499,7 +517,7 @@ class AndroidMedia extends BaseAudioHandler {
     _coverUri = null;
     final file = item.hasCover ? await _cover?.call(item) : null;
     if (_coverOf != item.id) return;
-    _coverUri = file?.absolute.uri;
+    _coverUri = file == null ? null : CarLibrary.coverUri(file);
     _update();
   }
 }
