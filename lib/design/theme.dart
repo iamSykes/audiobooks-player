@@ -94,6 +94,33 @@ enum AccentPreset {
       );
 }
 
+enum BackgroundTheme {
+  standard('Default'),
+  oled('OLED Black'),
+  midnight('Midnight'),
+  charcoal('Warm Charcoal'),
+  sepia('Paper');
+
+  const BackgroundTheme(this.label);
+  final String label;
+
+  Color swatch(bool dark) => switch (this) {
+    BackgroundTheme.standard =>
+      dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF),
+    BackgroundTheme.oled => const Color(0xFF000000),
+    BackgroundTheme.midnight => const Color(0xFF0C111C),
+    BackgroundTheme.charcoal => const Color(0xFF161412),
+    BackgroundTheme.sepia =>
+      dark ? const Color(0xFF1E1A16) : const Color(0xFFF6F1E7),
+  };
+
+  static BackgroundTheme byNameOrStandard(String? name) =>
+      BackgroundTheme.values.firstWhere(
+        (b) => b.name == name,
+        orElse: () => BackgroundTheme.standard,
+      );
+}
+
 extension on AppColors {
   AppColors withAccent(Color accent, bool dark) => AppColors(
     canvas: canvas,
@@ -111,18 +138,117 @@ extension on AppColors {
     accent: accent,
     onAccent: dark ? const Color(0xFF0E1013) : Colors.white,
     accentSoft: accent.withValues(alpha: dark ? 0.22 : 0.14),
-    onAccentSoft: dark ? accent : accent,
+    onAccentSoft: accent,
     success: success,
     warning: warning,
     danger: danger,
     onDanger: onDanger,
   );
+
+  AppColors withBackground(BackgroundTheme background, bool dark) {
+    if (background == BackgroundTheme.standard) return this;
+    if (!dark) {
+      if (background != BackgroundTheme.sepia) return this;
+      return AppColors(
+        canvas: const Color(0xFFF6F1E7),
+        grouped: const Color(0xFFEDE5D6),
+        surface: const Color(0xFFFBF8F1),
+        raised: const Color(0xFFFDFBF6),
+        sidebar: const Color(0xFFEFE7D8),
+        fill: const Color(0xFFE6DCCB),
+        fillStrong: const Color(0xFFD8CCB8),
+        separator: const Color(0xFFD9CFBE),
+        controlBorder: const Color(0xFF9C8F7A),
+        text: const Color(0xFF2B241B),
+        textSecondary: const Color(0xFF5F5445),
+        textTertiary: const Color(0xFF756856),
+        accent: accent,
+        onAccent: onAccent,
+        accentSoft: accentSoft,
+        onAccentSoft: onAccentSoft,
+        success: success,
+        warning: warning,
+        danger: danger,
+        onDanger: onDanger,
+      );
+    }
+    return switch (background) {
+      BackgroundTheme.standard => this,
+      BackgroundTheme.oled => AppColors(
+        canvas: const Color(0xFF000000),
+        grouped: const Color(0xFF000000),
+        surface: const Color(0xFF0E1014),
+        raised: const Color(0xFF161920),
+        sidebar: const Color(0xFF050608),
+        fill: const Color(0xFF14171D),
+        fillStrong: const Color(0xFF232731),
+        separator: const Color(0x1FFFFFFF),
+        controlBorder: const Color(0x3DFFFFFF),
+        text: text,
+        textSecondary: textSecondary,
+        textTertiary: textTertiary,
+        accent: accent,
+        onAccent: onAccent,
+        accentSoft: accentSoft,
+        onAccentSoft: onAccentSoft,
+        success: success,
+        warning: warning,
+        danger: danger,
+        onDanger: onDanger,
+      ),
+      BackgroundTheme.midnight => AppColors(
+        canvas: const Color(0xFF0C111C),
+        grouped: const Color(0xFF090D16),
+        surface: const Color(0xFF131A29),
+        raised: const Color(0xFF1A2336),
+        sidebar: const Color(0xFF090D16),
+        fill: const Color(0xFF151C2B),
+        fillStrong: const Color(0xFF222D42),
+        separator: const Color(0xFF202A3E),
+        controlBorder: const Color(0xFF475775),
+        text: const Color(0xFFF1F5FB),
+        textSecondary: const Color(0xFFA7B3C7),
+        textTertiary: const Color(0xFF8391A9),
+        accent: accent,
+        onAccent: onAccent,
+        accentSoft: accentSoft,
+        onAccentSoft: onAccentSoft,
+        success: success,
+        warning: warning,
+        danger: danger,
+        onDanger: onDanger,
+      ),
+      BackgroundTheme.charcoal || BackgroundTheme.sepia => AppColors(
+        canvas: const Color(0xFF161412),
+        grouped: const Color(0xFF12100E),
+        surface: const Color(0xFF1E1B18),
+        raised: const Color(0xFF26221F),
+        sidebar: const Color(0xFF110F0E),
+        fill: const Color(0xFF211E1B),
+        fillStrong: const Color(0xFF312C28),
+        separator: const Color(0xFF2D2824),
+        controlBorder: const Color(0xFF6B6158),
+        text: const Color(0xFFF4F0EB),
+        textSecondary: const Color(0xFFB7AEA4),
+        textTertiary: const Color(0xFF978D83),
+        accent: accent,
+        onAccent: onAccent,
+        accentSoft: accentSoft,
+        onAccentSoft: onAccentSoft,
+        success: success,
+        warning: warning,
+        danger: danger,
+        onDanger: onDanger,
+      ),
+    };
+  }
 }
 
 ThemeData buildTheme(
   Brightness brightness, {
   TargetPlatform? platform,
   AccentPreset accent = AccentPreset.classic,
+  BackgroundTheme background = BackgroundTheme.standard,
 }) {
   final desktop = (platform ?? defaultTargetPlatform) != TargetPlatform.android;
   final dark = brightness == Brightness.dark;
@@ -132,8 +258,9 @@ ThemeData buildTheme(
       : desktop
       ? _darkColors
       : _oledColors;
+  final themed = base.withBackground(background, dark);
   final override = dark ? accent.dark : accent.light;
-  final c = override == null ? base : base.withAccent(override, dark);
+  final c = override == null ? themed : themed.withAccent(override, dark);
   final type = desktop ? _desktopType : _mobileType;
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(Corner.control),

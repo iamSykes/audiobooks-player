@@ -81,6 +81,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     return Stack(
       children: [
+        const AmbientCoverGlow(),
         RefreshIndicator(
           onRefresh: () => session.sync.syncAll(full: true),
           child: CustomScrollView(

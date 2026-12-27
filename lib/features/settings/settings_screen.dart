@@ -24,6 +24,7 @@ class SettingsScreen extends ConsumerWidget {
     if (session == null) return const SizedBox.shrink();
     final theme = ref.watch(themeProvider);
     final accent = ref.watch(accentProvider);
+    final background = ref.watch(backgroundThemeProvider);
     final account = session.account;
     final player = session.player;
     final themeLabel = switch (theme) {
@@ -31,6 +32,9 @@ class SettingsScreen extends ConsumerWidget {
       'dark' => 'Dark',
       _ => 'System',
     };
+    final appearanceSummary = background == BackgroundTheme.standard
+        ? '$themeLabel · ${accent.label}'
+        : '$themeLabel · ${background.label} · ${accent.label}';
 
     void open(String title, Widget Function() body) {
       unawaited(
@@ -89,7 +93,7 @@ class SettingsScreen extends ConsumerWidget {
                 iconBg: const Color(0x26A855F7),
                 iconColor: const Color(0xFFA855F7),
                 title: 'Appearance',
-                value: '$themeLabel · ${accent.label}',
+                value: appearanceSummary,
                 onTap: () => open('Appearance', () => const _AppearanceBody()),
               ),
               _NavRow(
@@ -246,10 +250,10 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: context.colors.fill,
+    color: context.colors.surface,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Corner.card),
-      side: BorderSide(color: context.colors.separator),
+      side: BorderSide(color: context.colors.separator.withValues(alpha: 0.7)),
     ),
     clipBehavior: Clip.antiAlias,
     child: Column(
@@ -384,9 +388,18 @@ class _AppearanceBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = ref.watch(themeProvider);
     final accent = ref.watch(accentProvider);
+    final background = ref.watch(backgroundThemeProvider);
+    final ambientGlow = ref.watch(ambientGlowProvider);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _AppearancePreviewCard(
+          background: background,
+          accent: accent,
+          ambientGlow: ambientGlow,
+        ),
+        const SizedBox(height: Space.s5),
         const _SectionLabel('Theme'),
         _SettingsCard([
           Padding(
@@ -410,6 +423,46 @@ class _AppearanceBody extends ConsumerWidget {
                   ),
               ],
             ),
+          ),
+        ]),
+        const SizedBox(height: Space.s5),
+        const _SectionLabel('Background'),
+        _SettingsCard([
+          Padding(
+            padding: const EdgeInsets.all(Space.s4),
+            child: Wrap(
+              spacing: Space.s2,
+              runSpacing: Space.s2,
+              children: [
+                for (final preset in BackgroundTheme.values)
+                  _BackgroundChip(
+                    preset: preset,
+                    swatch: preset.swatch(dark),
+                    selected: background == preset,
+                    onPressed: () =>
+                        ref.read(backgroundThemeProvider.notifier).set(preset),
+                  ),
+              ],
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: Space.s4,
+              vertical: Space.s1,
+            ),
+            title: Text(
+              'Ambient cover glow',
+              style: context.type.callout,
+            ),
+            subtitle: Text(
+              'Adds a soft wash from the active book cover on Home and Library.',
+              style: context.type.caption.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+            value: ambientGlow,
+            onChanged: (on) =>
+                ref.read(ambientGlowProvider.notifier).set(on),
           ),
         ]),
         const SizedBox(height: Space.s5),
@@ -454,6 +507,192 @@ class _AppearanceBody extends ConsumerWidget {
           ),
         ]),
       ],
+    );
+  }
+}
+
+class _BackgroundChip extends StatelessWidget {
+  const _BackgroundChip({
+    required this.preset,
+    required this.swatch,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final BackgroundTheme preset;
+  final Color swatch;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: selected ? c.accentSoft : c.fill,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Corner.pill),
+        side: BorderSide(
+          color: selected ? c.accent : c.separator.withValues(alpha: 0.7),
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: swatch,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: c.textTertiary.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                preset.label,
+                style: context.type.caption.copyWith(
+                  color: selected ? c.onAccentSoft : c.text,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppearancePreviewCard extends StatelessWidget {
+  const _AppearancePreviewCard({
+    required this.background,
+    required this.accent,
+    required this.ambientGlow,
+  });
+
+  final BackgroundTheme background;
+  final AccentPreset accent;
+  final bool ambientGlow;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(Corner.card),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: c.canvas,
+          borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(color: c.separator.withValues(alpha: 0.8)),
+        ),
+        child: Stack(
+          children: [
+            if (ambientGlow)
+              Positioned(
+                top: -28,
+                left: -24,
+                right: 40,
+                height: 120,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment.topLeft,
+                      radius: 1.2,
+                      colors: [
+                        c.accent.withValues(alpha: 0.28),
+                        c.canvas.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(Space.s4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: c.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: c.accent.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Icon(
+                      Symbols.headphones_rounded,
+                      color: c.accent,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: Space.s3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${background.label} · ${accent.label}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.callout.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          ambientGlow
+                              ? 'Ambient cover glow enabled'
+                              : 'Clean canvas background',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.caption.copyWith(
+                            color: c.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value: 0.62,
+                            minHeight: 4,
+                            backgroundColor: c.fillStrong,
+                            valueColor: AlwaysStoppedAnimation(c.accent),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: Space.s3),
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: c.accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Symbols.play_arrow_rounded,
+                      fill: 1,
+                      color: c.onAccent,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

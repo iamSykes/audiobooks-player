@@ -314,6 +314,8 @@ class ThemeSetting extends Notifier<String> {
             theme: value,
             accent: ref.read(accentProvider).name,
             dynamicAccent: ref.read(dynamicAccentProvider),
+            backgroundTheme: ref.read(backgroundThemeProvider).name,
+            ambientGlow: ref.read(ambientGlowProvider),
           ),
         );
   }
@@ -340,6 +342,8 @@ class AccentSetting extends Notifier<AccentPreset> {
             theme: ref.read(themeProvider),
             accent: value.name,
             dynamicAccent: ref.read(dynamicAccentProvider),
+            backgroundTheme: ref.read(backgroundThemeProvider).name,
+            ambientGlow: ref.read(ambientGlowProvider),
           ),
         );
   }
@@ -365,6 +369,65 @@ class DynamicAccentSetting extends Notifier<bool> {
             theme: ref.read(themeProvider),
             accent: ref.read(accentProvider).name,
             dynamicAccent: value,
+            backgroundTheme: ref.read(backgroundThemeProvider).name,
+            ambientGlow: ref.read(ambientGlowProvider),
+          ),
+        );
+  }
+}
+
+final backgroundThemeProvider =
+    NotifierProvider<BackgroundThemeSetting, BackgroundTheme>(
+      BackgroundThemeSetting.new,
+    );
+
+class BackgroundThemeSetting extends Notifier<BackgroundTheme> {
+  @override
+  BackgroundTheme build() => BackgroundTheme.byNameOrStandard(
+    ref.read(initialStateProvider).state.backgroundTheme,
+  );
+
+  Future<void> set(BackgroundTheme value) async {
+    state = value;
+    await ref
+        .read(servicesProvider)
+        .state
+        .save(
+          AppState(
+            account: ref.read(sessionProvider)?.account,
+            savedAccounts: ref.read(savedAccountsProvider),
+            theme: ref.read(themeProvider),
+            accent: ref.read(accentProvider).name,
+            dynamicAccent: ref.read(dynamicAccentProvider),
+            backgroundTheme: value.name,
+            ambientGlow: ref.read(ambientGlowProvider),
+          ),
+        );
+  }
+}
+
+final ambientGlowProvider = NotifierProvider<AmbientGlowSetting, bool>(
+  AmbientGlowSetting.new,
+);
+
+class AmbientGlowSetting extends Notifier<bool> {
+  @override
+  bool build() => ref.read(initialStateProvider).state.ambientGlow;
+
+  Future<void> set(bool value) async {
+    state = value;
+    await ref
+        .read(servicesProvider)
+        .state
+        .save(
+          AppState(
+            account: ref.read(sessionProvider)?.account,
+            savedAccounts: ref.read(savedAccountsProvider),
+            theme: ref.read(themeProvider),
+            accent: ref.read(accentProvider).name,
+            dynamicAccent: ref.read(dynamicAccentProvider),
+            backgroundTheme: ref.read(backgroundThemeProvider).name,
+            ambientGlow: value,
           ),
         );
   }
@@ -431,6 +494,8 @@ class SessionController extends Notifier<Session?> {
         theme: ref.read(themeProvider),
         accent: ref.read(accentProvider).name,
         dynamicAccent: ref.read(dynamicAccentProvider),
+        backgroundTheme: ref.read(backgroundThemeProvider).name,
+        ambientGlow: ref.read(ambientGlowProvider),
       ),
     );
     // Close first: the same account reopens the same database file.
@@ -451,6 +516,8 @@ class SessionController extends Notifier<Session?> {
         theme: ref.read(themeProvider),
         accent: ref.read(accentProvider).name,
         dynamicAccent: ref.read(dynamicAccentProvider),
+        backgroundTheme: ref.read(backgroundThemeProvider).name,
+        ambientGlow: ref.read(ambientGlowProvider),
       ),
     );
     await _close();
@@ -487,6 +554,8 @@ class SessionController extends Notifier<Session?> {
         theme: ref.read(themeProvider),
         accent: ref.read(accentProvider).name,
         dynamicAccent: ref.read(dynamicAccentProvider),
+        backgroundTheme: ref.read(backgroundThemeProvider).name,
+        ambientGlow: ref.read(ambientGlowProvider),
       ),
     );
     await _close();

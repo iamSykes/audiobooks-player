@@ -48,12 +48,16 @@ class AppState {
     this.theme = 'system',
     this.accent = 'classic',
     this.dynamicAccent = false,
+    this.backgroundTheme = 'standard',
+    this.ambientGlow = false,
   });
   final Account? account;
   final List<Account> savedAccounts;
   final String theme;
   final String accent;
   final bool dynamicAccent;
+  final String backgroundTheme;
+  final bool ambientGlow;
 }
 
 class AppStateStore {
@@ -80,6 +84,8 @@ class AppStateStore {
         theme: j['theme'] as String? ?? 'system',
         accent: j['accent'] as String? ?? 'classic',
         dynamicAccent: j['dynamicAccent'] == true,
+        backgroundTheme: j['backgroundTheme'] as String? ?? 'standard',
+        ambientGlow: j['ambientGlow'] == true,
       );
     } on FileSystemException catch (_) {
       return const AppState();
@@ -105,6 +111,8 @@ class AppStateStore {
         'theme': s.theme,
         'accent': s.accent,
         'dynamicAccent': s.dynamicAccent,
+        'backgroundTheme': s.backgroundTheme,
+        'ambientGlow': s.ambientGlow,
       }),
       flush: true,
     );

@@ -58,10 +58,13 @@ class HomeScreen extends ConsumerWidget {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = EdgeInsets.symmetric(horizontal: compact ? Space.s5 : 28);
     final current = started.value ?? const [], added = recent.value ?? const [];
-    return RefreshIndicator(
-      onRefresh: session.sync.syncAll,
-      child: CustomScrollView(
-        slivers: [
+    return Stack(
+      children: [
+        const AmbientCoverGlow(),
+        RefreshIndicator(
+          onRefresh: session.sync.syncAll,
+          child: CustomScrollView(
+            slivers: [
           SliverPadding(
             padding: side.copyWith(top: Space.s5),
             sliver: SliverToBoxAdapter(
@@ -149,8 +152,10 @@ class HomeScreen extends ConsumerWidget {
             ),
           ],
           const SliverPadding(padding: EdgeInsets.only(bottom: Space.s8)),
-        ],
-      ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
