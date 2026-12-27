@@ -163,6 +163,7 @@ class MiniPlayer extends ConsumerStatefulWidget {
 class _MiniPlayerState extends ConsumerState<MiniPlayer> {
   // False = chapter left (calm single datum), True = book left.
   bool _showBookLeft = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -240,106 +241,126 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     LoadedBook book, {
     required bool wide,
     required Color accent,
-  }) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      // Subtle grab handle cueing swipe-up to expand into Now Playing.
-      Padding(
-        padding: const EdgeInsets.only(top: 5),
-        child: ExcludeSemantics(
-          child: Container(
-            width: 30,
-            height: 3,
-            decoration: BoxDecoration(
-              color: context.colors.separator,
-              borderRadius: BorderRadius.circular(Corner.pill),
+  }) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Subtle grab handle cueing swipe-up to expand into Now Playing.
+        Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: ExcludeSemantics(
+            child: Container(
+              width: 30,
+              height: 3,
+              decoration: BoxDecoration(
+                color: context.colors.separator,
+                borderRadius: BorderRadius.circular(Corner.pill),
+              ),
             ),
           ),
         ),
-      ),
-      ConstrainedBox(
-        constraints: BoxConstraints(minHeight: wide ? 68 : 54),
-        child: Row(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragEnd: (d) {
-                  final v = d.primaryVelocity ?? 0;
-                  if (v < -220) {
-                    unawaited(openNowPlaying(context));
-                  } else if (v > 320 && player.playing) {
-                    unawaited(HapticFeedback.lightImpact());
-                    unawaited(player.pause());
-                  }
-                },
-                onHorizontalDragEnd: (d) {
-                  final v = d.primaryVelocity ?? 0;
-                  if (v < -300) {
-                    unawaited(HapticFeedback.selectionClick());
-                    unawaited(player.skip(player.skipForwardSeconds.toDouble()));
-                  } else if (v > 300) {
-                    unawaited(HapticFeedback.selectionClick());
-                    unawaited(player.skip(-player.skipBackSeconds.toDouble()));
-                  }
-                },
-                child: Pressable(
-                  label: 'Open player, ${book.item.title}',
-                  radius: Corner.card,
-                  onPressed: () => openNowPlaying(context),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Space.s2,
-                      Space.s1,
-                      Space.s2,
-                      Space.s2,
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox.square(
-                          dimension: wide ? 52 : 42,
-                          child: Cover(
-                            itemId: book.item.id,
-                            version: book.item.updatedAt,
-                            hasCover: book.item.hasCover,
-                            radius: Corner.coverSmall,
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: wide ? 68 : 54),
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragEnd: (d) {
+                    final v = d.primaryVelocity ?? 0;
+                    if (v < -220) {
+                      unawaited(openNowPlaying(context));
+                    } else if (v > 320 && player.playing) {
+                      unawaited(HapticFeedback.lightImpact());
+                      unawaited(player.pause());
+                    }
+                  },
+                  onHorizontalDragEnd: (d) {
+                    final v = d.primaryVelocity ?? 0;
+                    if (v < -300) {
+                      unawaited(HapticFeedback.selectionClick());
+                      unawaited(
+                        player.skip(player.skipForwardSeconds.toDouble()),
+                      );
+                    } else if (v > 300) {
+                      unawaited(HapticFeedback.selectionClick());
+                      unawaited(
+                        player.skip(-player.skipBackSeconds.toDouble()),
+                      );
+                    }
+                  },
+                  child: Pressable(
+                    label: 'Open player, ${book.item.title}',
+                    radius: Corner.card,
+                    onPressed: () => openNowPlaying(context),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Space.s2,
+                        Space.s1,
+                        Space.s2,
+                        Space.s2,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox.square(
+                            dimension: wide ? 52 : 42,
+                            child: Cover(
+                              itemId: book.item.id,
+                              version: book.item.updatedAt,
+                              hasCover: book.item.hasCover,
+                              radius: Corner.coverSmall,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: Space.s3),
-                        Expanded(child: _titles(context, player, book)),
-                      ],
+                          const SizedBox(width: Space.s3),
+                          Expanded(child: _titles(context, player, book)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (player.undoPosition != null)
-              Padding(
-                padding: const EdgeInsets.only(right: Space.s1),
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: Space.s2),
+              if (player.undoPosition != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: Space.s1),
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: Space.s2),
+                    ),
+                    onPressed: player.undo,
+                    icon: const Icon(Symbols.undo_rounded, size: 16),
+                    label: const Text('Undo'),
                   ),
-                  onPressed: player.undo,
-                  icon: const Icon(Symbols.undo_rounded, size: 16),
-                  label: const Text('Undo'),
+                )
+              else if (!wide)
+                SkipButton(player, -player.skipBackSeconds, size: 22),
+              if (wide)
+                AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _hovered ? 1.0 : 0.45,
+                  child: SkipButton(player, -player.skipBackSeconds),
                 ),
-              )
-            else if (!wide)
-              SkipButton(player, -player.skipBackSeconds, size: 22),
-            if (wide) SkipButton(player, -player.skipBackSeconds),
-            PlayButton(player, size: 42),
-            if (wide) ...[
-              SkipButton(player, player.skipForwardSeconds),
-              SpeedButton(player),
-              SleepButton(player),
-              BookmarkButton(player),
+              PlayButton(player, size: 42),
+              if (wide)
+                AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _hovered ? 1.0 : 0.45,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SkipButton(player, player.skipForwardSeconds),
+                      SpeedButton(player),
+                      SleepButton(player),
+                      BookmarkButton(player),
+                    ],
+                  ),
+                ),
+              const SizedBox(width: Space.s2),
             ],
-            const SizedBox(width: Space.s2),
-          ],
+          ),
         ),
-      ),
       ValueListenableBuilder(
         valueListenable: player.position,
         builder: (context, position, _) => LinearProgressIndicator(
@@ -350,7 +371,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
           semanticsLabel: 'Listened',
         ),
       ),
-    ],
+      ],
+    ),
   );
 
   Widget _titles(BuildContext context, BookPlayer player, LoadedBook book) {

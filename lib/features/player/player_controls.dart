@@ -829,23 +829,58 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
                                           bm.timeS,
                                     ];
                                     return Stack(
+                                      clipBehavior: Clip.none,
                                       children: [
                                         for (final bm in marks)
                                           if (bm.timeS >= chapter.startS &&
                                               bm.timeS <= chapter.endS)
                                             Positioned(
                                               left:
-                                                  (((bm.timeS -
-                                                                  chapter
-                                                                      .startS) /
-                                                              length) *
-                                                          width)
-                                                      .clamp(0.0, width - 3),
-                                              top: 0,
-                                              bottom: 0,
-                                              child: Container(
-                                                width: 3,
-                                                color: const Color(0xFFFFD166),
+                                                  ((((bm.timeS -
+                                                                      chapter
+                                                                          .startS) /
+                                                                  length) *
+                                                              width) -
+                                                          6)
+                                                      .clamp(0.0, width - 12),
+                                              top: -6,
+                                              bottom: -6,
+                                              child: Tooltip(
+                                                message:
+                                                    '${bm.title} · ${formatClock(bm.timeS.toDouble())}',
+                                                child: GestureDetector(
+                                                  behavior:
+                                                      HitTestBehavior.opaque,
+                                                  onTap: () {
+                                                    unawaited(
+                                                      HapticFeedback.selectionClick(),
+                                                    );
+                                                    unawaited(
+                                                      player.seek(
+                                                        bm.timeS.toDouble(),
+                                                        undoable: true,
+                                                      ),
+                                                    );
+                                                  },
+                                                  child: Center(
+                                                    child: Container(
+                                                      width: 7,
+                                                      height: 7,
+                                                      decoration: BoxDecoration(
+                                                        shape: BoxShape.circle,
+                                                        color: _bookmarkDotColor(
+                                                          bm.title,
+                                                        ),
+                                                        border: Border.all(
+                                                          color: const Color(
+                                                            0x99000000,
+                                                          ),
+                                                          width: 1,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                       ],
@@ -920,4 +955,13 @@ class _ChapterScrubberState extends State<ChapterScrubber> {
       },
     );
   }
+}
+
+Color _bookmarkDotColor(String title) {
+  final t = title.toLowerCase();
+  if (t.startsWith('quote')) return const Color(0xFF64D2FF);
+  if (t.startsWith('character')) return const Color(0xFFBF5AF2);
+  if (t.startsWith('plot twist')) return const Color(0xFFFF6B6B);
+  if (t.startsWith('favorite')) return const Color(0xFF30D158);
+  return const Color(0xFFFFD166);
 }

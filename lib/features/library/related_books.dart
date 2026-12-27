@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Variable;
@@ -6,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/database.dart';
+import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
 import '../player/mini_player.dart';
@@ -581,6 +583,16 @@ class RelatedScreen extends ConsumerWidget {
                           constraints: const BoxConstraints(maxWidth: 320),
                           child: ThinProgress(finishedCount / books.length),
                         ),
+                        if (books.any((b) => !b.book.downloaded)) ...[
+                          const SizedBox(height: Space.s3),
+                          _DownloadSeriesButton(
+                            seriesName: related.name,
+                            missing: [
+                              for (final b in books)
+                                if (!b.book.downloaded) b.book,
+                            ],
+                          ),
+                        ],
                       ],
                     ],
                   ],
@@ -602,4 +614,89 @@ class RelatedScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _DownloadSeriesButton extends ConsumerStatefulWidget {
+  const _DownloadSeriesButton({
+    required this.seriesName,
+    required this.missing,
+  });
+
+  final String seriesName;
+  final List<Book> missing;
+
+  @override
+  ConsumerState<_DownloadSeriesButton> createState() =>
+      _DownloadSeriesButtonState();
+}
+
+class _DownloadSeriesButtonState extends ConsumerState<_DownloadSeriesButton> {
+  bool _busy = false;
+
+  Future<void> _confirmAndQueue() async {
+    final session = ref.read(sessionProvider);
+    if (session == null || widget.missing.isEmpty) return;
+    final ids = [for (final b in widget.missing) b.id];
+    final rows = await (session.db.select(
+      session.db.item,
+    )..where((i) => i.id.isIn(ids))).get();
+    final totalBytes = rows.fold<int>(0, (sum, r) => sum + r.sizeBytes);
+    if (!mounted) return;
+    final sizeText = totalBytes > 0 ? ' (~${formatBytes(totalBytes)})' : '';
+    final count = widget.missing.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Download ${widget.seriesName}?'),
+        content: Text(
+          'Queues $count ${count == 1 ? 'book' : 'books'}$sizeText for offline '
+          'listening.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Download all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    var queued = 0;
+    for (final b in widget.missing) {
+      final err = await session.downloads.add(b.id);
+      if (err == null) queued++;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Queued $queued ${queued == 1 ? 'book' : 'books'} for download.',
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    onPressed: _busy ? null : () => unawaited(_confirmAndQueue()),
+    icon: _busy
+        ? const SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Symbols.download_rounded, size: 18),
+    label: Text(
+      widget.missing.length == 1
+          ? 'Download 1 remaining book'
+          : 'Download ${widget.missing.length} remaining books',
+    ),
+  );
 }

@@ -139,7 +139,7 @@ class BookPlayer extends ChangeNotifier {
   static const sleepChimeKey = 'sleep_chime';
   static const playNextQueueKey = 'play_next_queue';
   static const _saveEvery = 5, _sendEvery = 15;
-  static const _fade = Duration(seconds: 20);
+  static const _fade = Duration(seconds: 30);
   static const _maxLogEntries = 50;
 
   /// After a pause this long, listening counts as a new session.
@@ -421,11 +421,17 @@ class BookPlayer extends ChangeNotifier {
     final bookSpeed = await _store.setting('speed:$itemId');
     final globalSpeed = await _store.setting('speed');
     final smartRewindPref = await _store.setting(smartRewindKey);
-    final voiceBoostPref = await _store.setting(voiceBoostKey);
-    final skipSilencePref = await _store.setting(skipSilenceKey);
+    final voiceBoostPref =
+        await _store.setting('$voiceBoostKey:$itemId') ??
+        await _store.setting(voiceBoostKey);
+    final skipSilencePref =
+        await _store.setting('$skipSilenceKey:$itemId') ??
+        await _store.setting(skipSilenceKey);
     final eqPref =
         await _store.setting('$eqKey:$itemId') ?? await _store.setting(eqKey);
-    final monoPref = await _store.setting(monoAudioKey);
+    final monoPref =
+        await _store.setting('$monoAudioKey:$itemId') ??
+        await _store.setting(monoAudioKey);
     final shakePref = await _store.setting(shakeToExtendKey);
     final autoSleepPref = await _store.setting(autoSleepMinutesKey);
     final logRaw = await _store.setting('log:$itemId');
@@ -948,6 +954,10 @@ class BookPlayer extends ChangeNotifier {
 
   Future<void> setVoiceBoost(bool enabled) async {
     _voiceBoost = enabled;
+    final id = _book?.item.id;
+    if (id != null) {
+      await _store.saveSetting('$voiceBoostKey:$id', enabled ? '1' : '0');
+    }
     await _store.saveSetting(voiceBoostKey, enabled ? '1' : '0');
     await _engine?.setVoiceBoost(enabled);
     notifyListeners();
@@ -955,6 +965,10 @@ class BookPlayer extends ChangeNotifier {
 
   Future<void> setSkipSilence(bool enabled) async {
     _skipSilence = enabled;
+    final id = _book?.item.id;
+    if (id != null) {
+      await _store.saveSetting('$skipSilenceKey:$id', enabled ? '1' : '0');
+    }
     await _store.saveSetting(skipSilenceKey, enabled ? '1' : '0');
     await _engine?.setSkipSilence(enabled);
     notifyListeners();
@@ -977,6 +991,10 @@ class BookPlayer extends ChangeNotifier {
 
   Future<void> setMonoAudio(bool enabled) async {
     _monoAudio = enabled;
+    final id = _book?.item.id;
+    if (id != null) {
+      await _store.saveSetting('$monoAudioKey:$id', enabled ? '1' : '0');
+    }
     await _store.saveSetting(monoAudioKey, enabled ? '1' : '0');
     await _engine?.setMonoAudio(enabled);
     notifyListeners();

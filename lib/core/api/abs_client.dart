@@ -157,6 +157,10 @@ class AbsClient {
   final Dio _dio;
   Tokens _tokens;
   Future<void>? _refreshing;
+  DateTime? _rateLimitUntil;
+
+  /// When set and in the future, requests pause cleanly to avoid hammering the server.
+  DateTime? get rateLimitedUntil => _rateLimitUntil;
 
   String get accessToken => _tokens.access;
 
@@ -535,6 +539,10 @@ class AbsClient {
     Map<String, String>? query,
     Object? data,
   }) => _withToken((token) async {
+    final until = _rateLimitUntil;
+    if (until != null && DateTime.now().isBefore(until)) {
+      throw const ApiException(ApiError.rateLimited, 'cooldown');
+    }
     final sent = DateTime.now();
     try {
       final r = await _dio.requestUri<Object?>(
@@ -545,9 +553,17 @@ class AbsClient {
           headers: {'Authorization': 'Bearer $token'},
         ),
       );
+      _rateLimitUntil = null;
       clock.learn(r.headers.value('date'), sent, DateTime.now());
       return r.data;
     } on DioException catch (e) {
+      if (e.response?.statusCode == 429) {
+        final retryAfter = int.tryParse(
+          e.response?.headers.value('retry-after') ?? '',
+        );
+        final wait = (retryAfter ?? 30).clamp(5, 300);
+        _rateLimitUntil = DateTime.now().add(Duration(seconds: wait));
+      }
       throw toApiException(e);
     }
   });

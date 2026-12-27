@@ -217,6 +217,7 @@ class AndroidMedia extends BaseAudioHandler {
     'back' => rewind(),
     'ahead' => fastForward(),
     'speed' => _nextSpeed(),
+    'sleep_15' => _player?.extendSleep(const Duration(minutes: 15)),
     _ => null,
   };
 
@@ -390,12 +391,14 @@ class AndroidMedia extends BaseAudioHandler {
         ? 'Connect to the internet or play a download.'
         : player.error ?? _message;
     final chapter = book.chapters[player.chapter];
+    final sleepActive = player.sleep?.until != null;
     final now = (
       book,
       player.chapter,
       player.playing,
       player.waiting,
       player.speed,
+      sleepActive,
       problem,
       _coverUri,
     );
@@ -426,7 +429,7 @@ class AndroidMedia extends BaseAudioHandler {
           _back,
           player.playing ? MediaControl.pause : MediaControl.play,
           _ahead,
-          _speedButton(player.speed),
+          if (sleepActive) _sleepExtendButton else _speedButton(player.speed),
         ],
         androidCompactActionIndices: const [0, 1, 2],
         systemActions: const {MediaAction.seek, MediaAction.setSpeed},
@@ -462,6 +465,12 @@ class AndroidMedia extends BaseAudioHandler {
     }
     if (_coverOf != book.item.id) unawaited(_loadCover(book.item));
   }
+
+  static final _sleepExtendButton = MediaControl.custom(
+    androidIcon: 'drawable/ic_skip_ahead',
+    label: '+15m sleep',
+    name: 'sleep_15',
+  );
 
   static MediaControl _speedButton(double speed) => MediaControl.custom(
     androidIcon: _speeds.contains(speed)

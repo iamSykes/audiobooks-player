@@ -15,6 +15,7 @@ import '../../design/widgets.dart';
 import '../library/cover.dart';
 import '../library/library_queries.dart';
 import '../library/library_screen.dart' show OfflineLabel, openBook;
+import '../library/related_books.dart';
 import '../library/shelf_actions.dart';
 import '../library/shelf_screen.dart';
 import 'listening_goals.dart';
@@ -173,12 +174,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             SliverPadding(
               padding: side.copyWith(top: Space.s6),
+              sliver: const SliverToBoxAdapter(child: _SeriesProgressOverview()),
+            ),
+            SliverPadding(
+              padding: side.copyWith(top: Space.s6),
               sliver: const SliverToBoxAdapter(child: _ShelvesSection()),
             ),
             SliverPadding(
               padding: side.copyWith(top: Space.s6),
               sliver: SliverToBoxAdapter(
                 child: ListeningGoalsCard(completedCount: stats?.completed ?? 0),
+              ),
+            ),
+            SliverPadding(
+              padding: side.copyWith(top: Space.s6),
+              sliver: SliverToBoxAdapter(
+                child: _ListeningRecapCard(stats: stats),
               ),
             ),
             const SliverPadding(padding: EdgeInsets.only(bottom: Space.s8)),
@@ -841,4 +852,258 @@ class _ShelvesSection extends ConsumerWidget {
       ],
     );
   }
+}
+
+typedef _SeriesSummary = ({
+  String name,
+  String libraryId,
+  int total,
+  int finished,
+});
+
+final _startedSeriesProvider = StreamProvider.autoDispose<List<_SeriesSummary>>(
+  (ref) {
+    final session = ref.watch(sessionProvider);
+    if (session == null) return const Stream.empty();
+    return session.queries.live({
+      session.db.item,
+      session.db.itemSeries,
+      session.db.series,
+      session.db.progress,
+    }, () async {
+      final rows = await session.db
+          .customSelect(
+            'SELECT s.name AS name, i.library_id AS library_id, '
+            'COUNT(DISTINCT i.id) AS total, '
+            'SUM(CASE WHEN p.is_finished = 1 THEN 1 ELSE 0 END) AS finished, '
+            'SUM(CASE WHEN p.position_s > 0 OR p.is_finished = 1 THEN 1 ELSE 0 END) AS touched '
+            'FROM item_series x '
+            'JOIN series s ON s.id = x.series_id '
+            'JOIN item i ON i.id = x.item_id '
+            'LEFT JOIN progress p ON p.item_id = i.id '
+            'WHERE i.removed_at IS NULL AND i.num_tracks > 0 '
+            'GROUP BY s.id, i.library_id '
+            'HAVING COUNT(DISTINCT i.id) > 1 AND touched > 0 '
+            'ORDER BY (finished * 1.0 / COUNT(DISTINCT i.id)) DESC, s.name ASC '
+            'LIMIT 6',
+          )
+          .get();
+      return [
+        for (final r in rows)
+          (
+            name: r.read<String>('name'),
+            libraryId: r.read<String>('library_id'),
+            total: r.read<int>('total'),
+            finished: r.read<int>('finished'),
+          ),
+      ];
+    });
+  },
+);
+
+class _SeriesProgressOverview extends ConsumerWidget {
+  const _SeriesProgressOverview();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final list = ref.watch(_startedSeriesProvider).value ?? const [];
+    if (list.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text('Series in Progress', style: context.type.title2),
+        ),
+        const SizedBox(height: Space.s3),
+        Container(
+          decoration: BoxDecoration(
+            color: context.colors.fill,
+            borderRadius: BorderRadius.circular(Corner.card),
+            border: Border.all(color: context.colors.separator),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < list.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    indent: Space.s4,
+                    endIndent: Space.s4,
+                    color: context.colors.separator,
+                  ),
+                Pressable(
+                  radius: Corner.card,
+                  onPressed: () => openRelated(context, (
+                    by: Relation.series,
+                    libraryId: list[i].libraryId,
+                    name: list[i].name,
+                  )),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Space.s4,
+                      vertical: Space.s3,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                list[i].name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.type.headline,
+                              ),
+                            ),
+                            Text(
+                              '${list[i].finished}/${list[i].total}',
+                              style: context.type.caption.copyWith(
+                                color: context.colors.textSecondary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: Space.s1),
+                            Icon(
+                              Symbols.chevron_right_rounded,
+                              size: 18,
+                              color: context.colors.textTertiary,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: Space.s2),
+                        ThinProgress(
+                          list[i].total > 0
+                              ? list[i].finished / list[i].total
+                              : 0,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+final _topNarratorProvider = StreamProvider.autoDispose<String?>((ref) {
+  final session = ref.watch(sessionProvider);
+  if (session == null) return const Stream.empty();
+  return session.queries.live({session.db.item, session.db.progress}, () async {
+    final rows = await session.db
+        .customSelect(
+          'SELECT i.narrator_display AS name, SUM(p.position_s) AS secs '
+          'FROM progress p JOIN item i ON i.id = p.item_id '
+          'WHERE i.narrator_display IS NOT NULL AND i.narrator_display != \'\' '
+          'AND p.position_s > 0 '
+          'GROUP BY i.narrator_display '
+          'ORDER BY secs DESC LIMIT 1',
+        )
+        .get();
+    return rows.isEmpty ? null : rows.first.read<String?>('name');
+  });
+});
+
+class _ListeningRecapCard extends ConsumerWidget {
+  const _ListeningRecapCard({required this.stats});
+  final ListeningStats? stats;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = stats;
+    if (s == null || (s.total <= 0 && s.completed <= 0)) {
+      return const SizedBox.shrink();
+    }
+    final topNarrator = ref.watch(_topNarratorProvider).value;
+    final hours = (s.total / 3600).toStringAsFixed(1);
+    return Container(
+      padding: const EdgeInsets.all(Space.s4),
+      decoration: BoxDecoration(
+        color: context.colors.fill,
+        borderRadius: BorderRadius.circular(Corner.card),
+        border: Border.all(
+          color: context.colors.accent.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Symbols.auto_awesome_rounded,
+                size: 18,
+                color: context.colors.accent,
+              ),
+              const SizedBox(width: Space.s2),
+              Text(
+                'LISTENING RECAP',
+                style: context.type.caption.copyWith(
+                  color: context.colors.accent,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.0,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.s3),
+          Wrap(
+            spacing: Space.s6,
+            runSpacing: Space.s3,
+            children: [
+              _RecapStat(value: '${hours}h', label: 'Hours listened'),
+              _RecapStat(value: '${s.completed}', label: 'Books finished'),
+              _RecapStat(value: '${s.streak}d', label: 'Current streak'),
+            ],
+          ),
+          if (topNarrator != null && topNarrator.trim().isNotEmpty) ...[
+            const SizedBox(height: Space.s3),
+            Divider(height: 1, color: context.colors.separator),
+            const SizedBox(height: Space.s2),
+            Text(
+              'Most listened narrator: $topNarrator',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.type.callout.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RecapStat extends StatelessWidget {
+  const _RecapStat({required this.value, required this.label});
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        value,
+        style: context.type.title1.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      Text(
+        label,
+        style: context.type.caption.copyWith(
+          color: context.colors.textSecondary,
+        ),
+      ),
+    ],
+  );
 }
