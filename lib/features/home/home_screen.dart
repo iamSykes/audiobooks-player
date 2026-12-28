@@ -226,8 +226,11 @@ class _ContinueCard extends StatelessWidget {
           Opacity(opacity: offline && !book.downloaded ? 0.4 : 1, child: child),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: context.colors.fill,
+          color: context.colors.surface,
           borderRadius: BorderRadius.circular(Corner.card),
+          border: Border.all(
+            color: context.colors.separator.withValues(alpha: 0.7),
+          ),
         ),
         child: Row(
           children: [
@@ -823,7 +826,7 @@ class _DailyGoalRing extends ConsumerWidget {
           vertical: Space.s1,
         ),
         decoration: BoxDecoration(
-          color: context.colors.fill,
+          color: context.colors.surface,
           borderRadius: BorderRadius.circular(Corner.pill),
           border: Border.all(
             color: done ? context.colors.accent : context.colors.separator,

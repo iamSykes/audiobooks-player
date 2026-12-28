@@ -95,7 +95,7 @@ extension RelatedQueries on LibraryQueries {
     return live({db.item, db.progress, db.download}, () async {
       final rows = await db
           .customSelect(
-            '${LibraryQueries.bookColumns}, i.series_display, '
+            '${LibraryQueries.bookColumns}, '
             'i.narrator_display, i.published_year, i.title_sort FROM item i '
             'LEFT JOIN progress p ON p.item_id = i.id '
             'WHERE i.pk IN (SELECT rowid FROM item_fts WHERE item_fts MATCH ?) '
@@ -434,7 +434,7 @@ class _UpNextSeriesCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(Space.s3),
     decoration: BoxDecoration(
-      color: context.colors.fill,
+      color: context.colors.surface,
       borderRadius: BorderRadius.circular(16),
       border: Border.all(
         color: context.colors.accent.withValues(alpha: 0.35),

@@ -823,8 +823,8 @@ class _PlaybackBody extends StatelessWidget {
           _SettingsCard([
             _toggle(
               context,
-              'Smart rewind on resume',
-              'Steps back 5–30s after a pause.',
+              'Smart Resume',
+              'Auto-rewinds 5s after 30s, 10s after 5m, 15s after 30m, or 30s after 2h paused.',
               player.smartRewind,
               (on) => unawaited(player.setSmartRewind(on)),
             ),

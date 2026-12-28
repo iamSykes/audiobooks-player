@@ -12,6 +12,17 @@ import '../core/db/database.dart';
 import 'book_player.dart';
 import 'car_library.dart';
 
+/// Turns bare numeric chapter titles (e.g. "003" or "12") into "Chapter 3" /
+/// "Chapter 12" so car displays stay clean and readable.
+String formatChapterTitle(String title) {
+  final trimmed = title.trim();
+  if (RegExp(r'^\d+$').hasMatch(trimmed)) {
+    final number = int.tryParse(trimmed);
+    if (number != null) return 'Chapter $number';
+  }
+  return title;
+}
+
 /// Connects the player to Android: the notification, the lock screen, headset
 /// buttons, phone calls, Android Auto, and the service that keeps audio going
 /// without a screen.
@@ -402,7 +413,7 @@ class AndroidMedia extends BaseAudioHandler {
           id: book.item.id,
           title: book.item.title,
           artist: [
-            if (book.chapters.length > 1) chapter.title,
+            if (book.chapters.length > 1) formatChapterTitle(chapter.title),
             ?book.item.authorDisplay,
           ].join(' · '),
           duration: _duration(chapter.endS - chapter.startS),
@@ -449,7 +460,7 @@ class AndroidMedia extends BaseAudioHandler {
       widgetChannel
           .invokeMethod<void>('update', {
             'title': book.item.title,
-            'subtitle': chapter.title,
+            'subtitle': formatChapterTitle(chapter.title),
             'playing': player.playing,
             'progress': book.duration > 0
                 ? ((_position / book.duration) * 1000).round().clamp(0, 1000)

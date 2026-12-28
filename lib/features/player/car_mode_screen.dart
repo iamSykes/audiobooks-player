@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/session.dart';
 import '../../design/theme.dart';
 import '../../design/widgets.dart';
+import '../../playback/android_media.dart' show formatChapterTitle;
 import '../../playback/book_player.dart';
 import 'mini_player.dart';
 
@@ -199,7 +200,7 @@ class _CarModeScreenState extends ConsumerState<CarModeScreen> {
                                   return Column(
                                     children: [
                                       Text(
-                                        ch.title,
+                                        formatChapterTitle(ch.title),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         textAlign: TextAlign.center,

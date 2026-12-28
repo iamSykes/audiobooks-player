@@ -91,6 +91,7 @@ class Book {
     required this.finished,
     required this.downloaded,
     this.durationS = 0,
+    this.seriesBadge,
   });
 
   final String id;
@@ -101,6 +102,9 @@ class Book {
   final double progress;
   final bool finished, downloaded;
   final double durationS;
+
+  /// First series number like "#3", when the book belongs to a numbered series.
+  final String? seriesBadge;
 }
 
 /// Turns typed text into a safe full-text query where every word may be
@@ -375,8 +379,8 @@ class LibraryQueries {
 
   /// What [bookFrom] needs, for `item i` and `progress p`.
   static const bookColumns =
-      'SELECT i.pk, i.id, i.title, i.author_display, i.has_cover, '
-      'i.updated_at, i.duration_s, p.position_s, p.is_finished, '
+      'SELECT i.pk, i.id, i.title, i.author_display, i.series_display, '
+      'i.has_cover, i.updated_at, i.duration_s, p.position_s, p.is_finished, '
       'EXISTS (SELECT 1 FROM download d WHERE d.item_id = i.id '
       "AND d.status = 'complete') AS downloaded";
 
@@ -404,9 +408,18 @@ class LibraryQueries {
         return [for (final (_, book) in found.take(limit)) book];
       });
 
+  static String? _firstSeriesBadge(String? display) {
+    if (display == null || display.isEmpty) return null;
+    final m = RegExp(r'#(\d+(?:\.\d+)?)').firstMatch(display);
+    return m == null ? null : '#${m[1]}';
+  }
+
   Book bookFrom(QueryRow r) {
     final duration = r.read<double>('duration_s');
     final finished = r.read<bool?>('is_finished') ?? false;
+    final seriesDisplay = r.data.containsKey('series_display')
+        ? r.read<String?>('series_display')
+        : null;
     return Book(
       id: r.read('id'),
       title: r.read('title'),
@@ -419,6 +432,7 @@ class LibraryQueries {
           ? 0
           : (r.read<double?>('position_s') ?? 0) / duration,
       durationS: duration,
+      seriesBadge: _firstSeriesBadge(seriesDisplay),
     );
   }
 
@@ -631,4 +645,108 @@ final genresProvider = FutureProvider.autoDispose<List<(String, int)>>((
   final queries = ref.watch(queriesProvider);
   if (library == null || queries == null) return const [];
   return queries.genres(library);
+});
+
+/// A series or author entry shown in Library browse mode.
+@immutable
+class LibraryGroup {
+  const LibraryGroup({
+    required this.name,
+    required this.count,
+    required this.sampleItemId,
+    required this.sampleVersion,
+    required this.sampleHasCover,
+  });
+
+  final String name;
+  final int count;
+  final String sampleItemId;
+  final int sampleVersion;
+  final bool sampleHasCover;
+}
+
+extension LibraryGroupQueries on LibraryQueries {
+  Stream<List<LibraryGroup>> seriesGroups(String libraryId, String search) {
+    final q = search.trim().toLowerCase();
+    return live({db.item, db.itemSeries, db.series}, () async {
+      final rows = await db
+          .customSelect(
+            'SELECT s.name, COUNT(DISTINCT i.id) AS n, '
+            'i.id AS sample_id, i.updated_at AS sample_ver, '
+            'i.has_cover AS sample_cover '
+            'FROM series s '
+            'JOIN item_series x ON x.series_id = s.id '
+            'JOIN item i ON i.id = x.item_id '
+            'WHERE i.library_id = ? AND i.removed_at IS NULL '
+            'AND i.num_tracks > 0 '
+            'GROUP BY s.id, s.name '
+            'ORDER BY s.name COLLATE NOCASE',
+            variables: [Variable(libraryId)],
+          )
+          .get();
+      return [
+        for (final r in rows)
+          if (q.isEmpty || r.read<String>('name').toLowerCase().contains(q))
+            LibraryGroup(
+              name: r.read<String>('name'),
+              count: r.read<int>('n'),
+              sampleItemId: r.read<String>('sample_id'),
+              sampleVersion: r.read<int>('sample_ver'),
+              sampleHasCover: r.read<bool>('sample_cover'),
+            ),
+      ];
+    });
+  }
+
+  Stream<List<LibraryGroup>> authorGroups(String libraryId, String search) {
+    final q = search.trim().toLowerCase();
+    return live({db.item, db.itemAuthor, db.author}, () async {
+      final rows = await db
+          .customSelect(
+            'SELECT a.name, COUNT(DISTINCT i.id) AS n, '
+            'i.id AS sample_id, i.updated_at AS sample_ver, '
+            'i.has_cover AS sample_cover '
+            'FROM author a '
+            'JOIN item_author x ON x.author_id = a.id '
+            'JOIN item i ON i.id = x.item_id '
+            'WHERE i.library_id = ? AND i.removed_at IS NULL '
+            'AND i.num_tracks > 0 '
+            'GROUP BY a.id, a.name '
+            'ORDER BY a.name COLLATE NOCASE',
+            variables: [Variable(libraryId)],
+          )
+          .get();
+      return [
+        for (final r in rows)
+          if (q.isEmpty || r.read<String>('name').toLowerCase().contains(q))
+            LibraryGroup(
+              name: r.read<String>('name'),
+              count: r.read<int>('n'),
+              sampleItemId: r.read<String>('sample_id'),
+              sampleVersion: r.read<int>('sample_ver'),
+              sampleHasCover: r.read<bool>('sample_cover'),
+            ),
+      ];
+    });
+  }
+}
+
+final seriesGroupsProvider = StreamProvider.autoDispose<List<LibraryGroup>>((
+  ref,
+) {
+  final library = ref.watch(currentLibraryProvider.select((l) => l?.id));
+  final queries = ref.watch(queriesProvider);
+  final search = ref.watch(libraryViewProvider.select((v) => v.search));
+  if (library == null || queries == null) return const Stream.empty();
+  return queries.seriesGroups(library, search);
+});
+
+final authorGroupsProvider = StreamProvider.autoDispose<List<LibraryGroup>>((
+  ref,
+) {
+  final library = ref.watch(currentLibraryProvider.select((l) => l?.id));
+  final queries = ref.watch(queriesProvider);
+  final search = ref.watch(libraryViewProvider.select((v) => v.search));
+  if (library == null || queries == null) return const Stream.empty();
+  return queries.authorGroups(library, search);
 });

@@ -16,6 +16,9 @@ import 'cover.dart';
 import 'genre_picker.dart';
 import '../player/player_controls.dart';
 import 'library_queries.dart';
+import 'related_books.dart';
+
+enum _LibraryMode { books, series, authors }
 
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
@@ -30,6 +33,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   );
   final _scroll = ScrollController();
   bool _listView = false;
+  _LibraryMode _mode = _LibraryMode.books;
   Timer? _typing;
 
   @override
@@ -74,6 +78,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final side = EdgeInsets.symmetric(horizontal: margin);
     final total = count.value ?? 0;
     final showRail =
+        _mode == _LibraryMode.books &&
         current != null &&
         view.sort == BookSort.title &&
         view.search.isEmpty &&
@@ -93,43 +98,55 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   child: _header(context, session, view),
                 ),
               ),
-              SliverToBoxAdapter(child: _filters(view, side)),
-              ...switch (count) {
-                AsyncValue(:final value?) when value > 0 => [
-                  SliverPadding(
-                    padding: side.copyWith(
-                      bottom: Space.s8,
-                      right: showRail ? margin + 18 : margin,
-                    ),
-                    sliver: _listView
-                        ? SliverList.separated(
-                            itemCount: value,
-                            separatorBuilder: (_, _) => Divider(
-                              height: 1,
-                              color: context.colors.separator,
+              if (_mode == _LibraryMode.books) ...[
+                SliverToBoxAdapter(child: _filters(view, side)),
+                ...switch (count) {
+                  AsyncValue(:final value?) when value > 0 => [
+                    SliverPadding(
+                      padding: side.copyWith(
+                        bottom: Space.s8,
+                        right: showRail ? margin + 18 : margin,
+                      ),
+                      sliver: _listView
+                          ? SliverList.separated(
+                              itemCount: value,
+                              separatorBuilder: (_, _) => Divider(
+                                height: 1,
+                                color: context.colors.separator,
+                              ),
+                              itemBuilder: (_, i) => _BookListAt(i),
+                            )
+                          : BookGrid(
+                              compact: compact,
+                              count: value,
+                              itemBuilder: (_, i) => _BookAt(i),
                             ),
-                            itemBuilder: (_, i) => _BookListAt(i),
-                          )
-                        : BookGrid(
-                            compact: compact,
-                            count: value,
-                            itemBuilder: (_, i) => _BookAt(i),
-                          ),
+                    ),
+                  ],
+                  AsyncValue(hasError: true) => [
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: EmptyState('Your library could not be opened.'),
+                    ),
+                  ],
+                  _ => [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _Empty(session: session, view: view),
+                    ),
+                  ],
+                },
+              ] else ...[
+                SliverPadding(
+                  padding: side.copyWith(top: Space.s4, bottom: Space.s8),
+                  sliver: _GroupSliver(
+                    relation: _mode == _LibraryMode.series
+                        ? Relation.series
+                        : Relation.author,
+                    libraryId: current?.id,
                   ),
-                ],
-                AsyncValue(hasError: true) => [
-                  const SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: EmptyState('Your library could not be opened.'),
-                  ),
-                ],
-                _ => [
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _Empty(session: session, view: view),
-                  ),
-                ],
-              },
+                ),
+              ],
             ],
           ),
         ),
@@ -217,7 +234,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           child: SearchField(
             fieldKey: const Key('search'),
             controller: _search,
-            hint: 'Search titles, authors, narrators, series',
+            hint: switch (_mode) {
+              _LibraryMode.books => 'Search titles, authors, narrators, series',
+              _LibraryMode.series => 'Search series',
+              _LibraryMode.authors => 'Search authors',
+            },
             onChanged: (text) {
               // Search once typing pauses, not for every letter.
               _typing?.cancel();
@@ -228,6 +249,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               );
             },
           ),
+        ),
+        const SizedBox(height: Space.s3),
+        Wrap(
+          spacing: Space.s2,
+          children: [
+            for (final (mode, label) in const [
+              (_LibraryMode.books, 'Books'),
+              (_LibraryMode.series, 'Series'),
+              (_LibraryMode.authors, 'Authors'),
+            ])
+              AppChip(
+                label: label,
+                selected: _mode == mode,
+                onPressed: () => setState(() => _mode = mode),
+              ),
+          ],
         ),
       ],
     );
@@ -683,6 +720,30 @@ class BookTile extends ConsumerWidget {
                       ),
                     ),
                   ),
+                if (book.seriesBadge != null && !book.finished)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC0D1016),
+                        borderRadius: BorderRadius.circular(Corner.pill),
+                      ),
+                      child: Text(
+                        book.seriesBadge!,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
                 if (book.finished)
                   Positioned(
                     right: 8,
@@ -700,7 +761,7 @@ class BookTile extends ConsumerWidget {
                 else if (book.progress > 0 && book.durationS > 0 && !playable)
                   Positioned(
                     left: 8,
-                    bottom: 8,
+                    bottom: 10,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -723,14 +784,28 @@ class BookTile extends ConsumerWidget {
                       ),
                     ),
                   ),
+                if (book.progress > 0 && !book.finished)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(Corner.coverGrid),
+                      ),
+                      child: LinearProgressIndicator(
+                        value: book.progress.clamp(0.0, 1.0),
+                        minHeight: 3.5,
+                        backgroundColor: const Color(0x73000000),
+                        valueColor: AlwaysStoppedAnimation(
+                          context.colors.accent,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
-            SizedBox(
-              height: 14,
-              child: book.progress > 0
-                  ? Center(child: ThinProgress(book.progress))
-                  : null,
-            ),
+            const SizedBox(height: 8),
             Text(
               book.title,
               maxLines: 1,
@@ -875,4 +950,99 @@ class SyncBanner extends StatelessWidget {
       );
     },
   );
+}
+
+class _GroupSliver extends ConsumerWidget {
+  const _GroupSliver({required this.relation, required this.libraryId});
+  final Relation relation;
+  final String? libraryId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (libraryId == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final data = ref.watch(
+      relation == Relation.series ? seriesGroupsProvider : authorGroupsProvider,
+    );
+    return switch (data) {
+      AsyncValue(:final value?) when value.isNotEmpty => SliverList.separated(
+        itemCount: value.length,
+        separatorBuilder: (_, _) => const SizedBox(height: Space.s2),
+        itemBuilder: (context, i) {
+          final group = value[i];
+          final booksLabel = group.count == 1
+              ? '1 book'
+              : '${group.count} books';
+          return Material(
+            color: context.colors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Corner.card),
+              side: BorderSide(
+                color: context.colors.separator.withValues(alpha: 0.7),
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => openRelated(
+                context,
+                (by: relation, libraryId: libraryId!, name: group.name),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(Space.s3),
+                child: Row(
+                  children: [
+                    SizedBox.square(
+                      dimension: 52,
+                      child: Cover(
+                        itemId: group.sampleItemId,
+                        version: group.sampleVersion,
+                        hasCover: group.sampleHasCover,
+                        radius: 8,
+                      ),
+                    ),
+                    const SizedBox(width: Space.s3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            group.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.type.headline,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            booksLabel,
+                            style: context.type.caption.copyWith(
+                              color: context.colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Symbols.chevron_right_rounded,
+                      color: context.colors.textTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+      AsyncValue(isLoading: true) => const SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      _ => SliverFillRemaining(
+        hasScrollBody: false,
+        child: EmptyState(
+          relation == Relation.series ? 'No series found.' : 'No authors found.',
+        ),
+      ),
+    };
+  }
 }

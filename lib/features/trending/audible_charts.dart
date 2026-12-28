@@ -156,6 +156,16 @@ class AudibleCharts {
     };
   }
 
+  /// Returns the cached copy in [store] without hitting the network.
+  Future<Chart?> getCached(
+    ProgressStore store,
+    AudibleList list, {
+    AudibleGenre? genre,
+  }) async {
+    final key = 'audible_${list.name}_${genre?.name ?? 'all'}';
+    return _read(await store.setting(key));
+  }
+
   /// The copy in [store] while it is fresh, or if Audible cannot be reached.
   Future<Chart> get(
     ProgressStore store,

@@ -117,7 +117,23 @@ class CarLibrary {
     final progress = _progress;
     if (charts == null || progress == null) return const [];
     try {
-      final chart = await charts.get(progress, AudibleList.mostListened);
+      final cached = await charts.getCached(progress, AudibleList.mostListened);
+      final Chart chart;
+      if (cached != null) {
+        chart = cached;
+        final age = DateTime.now().difference(cached.fetchedAt);
+        if (age.isNegative || age >= AudibleCharts.fresh) {
+          unawaited(
+            charts
+                .get(progress, AudibleList.mostListened)
+                .catchError((_) => cached),
+          );
+        }
+      } else {
+        chart = await charts
+            .get(progress, AudibleList.mostListened)
+            .timeout(const Duration(seconds: 3));
+      }
       final matches = await _queries.inLibrary(chart.books);
       final ids = matches.values.toSet().toList();
       if (ids.isEmpty) return const [];

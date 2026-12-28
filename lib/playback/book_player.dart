@@ -329,8 +329,14 @@ class BookPlayer extends ChangeNotifier {
       final presetsRaw = await _store.setting(speedPresetsKey);
       final chime = await _store.setting(sleepChimeKey);
       final queueRaw = await _store.setting(playNextQueueKey);
+      final smartRewindPref = await _store.setting(smartRewindKey);
       if (_shutDown) return;
       var changed = false;
+      final nextSmartRewind = smartRewindPref == '1';
+      if (nextSmartRewind != _smartRewind) {
+        _smartRewind = nextSmartRewind;
+        changed = true;
+      }
       final nextDefaultSpeed = (double.tryParse(globalSpeed ?? '') ?? 1).clamp(
         minSpeed,
         maxSpeed,
@@ -589,11 +595,13 @@ class BookPlayer extends ChangeNotifier {
         (resume && (saved?.isFinished ?? false))) {
       _setPosition(0);
     } else if (resume && _smartRewind && _pausedAt != null && position.value > 5) {
-      final rewindSeconds = away >= const Duration(hours: 1)
+      final rewindSeconds = away >= const Duration(hours: 2)
           ? 30.0
-          : away >= const Duration(minutes: 10)
+          : away >= const Duration(minutes: 30)
           ? 15.0
-          : away >= const Duration(minutes: 2)
+          : away >= const Duration(minutes: 5)
+          ? 10.0
+          : away >= const Duration(seconds: 30)
           ? 5.0
           : 0.0;
       if (rewindSeconds > 0) {
